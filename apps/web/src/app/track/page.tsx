@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
@@ -11,7 +11,7 @@ export default function TrackPage() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const initialCode = new URLSearchParams(window.location.search).get("trackingCode");
+    const params = new URLSearchParams(window.location.search);`n    const initialCode = params.get("trackingCode") || params.get("number");
     if (initialCode) {
       setNumber(initialCode);
       setTrackingCode(initialCode.toUpperCase());
@@ -55,3 +55,4 @@ export default function TrackPage() {
     </PageFrame>
   );
 }
+

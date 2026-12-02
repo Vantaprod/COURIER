@@ -1,8 +1,8 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { Footer, Header } from "./components";
+import { Footer, Header } from "./components";`nimport styles from "./page.module.css";
 
 export default function Home() {
   const [trackingNumber, setTrackingNumber] = useState("");
@@ -21,9 +21,9 @@ export default function Home() {
     <>
       <Header />
       <main>
-        <section className="hero" id="home">
+        <section className={styles.hero} id="home">
           <div className="container hero-inner">
-            <div className="hero-copy">
+            <div className={styles.heroCopy}>
               <span className="eyebrow">Logistics technology</span>
               <h1>Deliver Faster.<br />Further.</h1>
               <p className="hero-lead">Reliable logistics and delivery for individuals and businesses.</p>
@@ -33,13 +33,13 @@ export default function Home() {
               </div>
             </div>
           </div>
-          <div className="hero-visual" aria-label="COURIER delivery van">
+          <div className={styles.heroVisual} aria-label="COURIER delivery van">
             <img src="/courier-van.svg" alt="A white COURIER delivery van in a modern city" />
           </div>
         </section>
 
         <div className="container tracking-strip" id="tracking">
-          <div className="tracking-inner">
+          <div className={styles.trackingInner}>
             <div>
               <h2>Track a shipment</h2>
               <p>Enter your tracking number.</p>
@@ -64,23 +64,23 @@ export default function Home() {
               <p>Flexible delivery services for personal shipments, growing businesses and professional riders.</p>
             </div>
             <div className="service-grid">
-              <article className="service-card">
+              <article className={styles.serviceCard}>
                 <div className="icon-box">01</div>
                 <h3>Express delivery</h3>
                 <p>Fast dispatch for time-sensitive parcels, with clear delivery updates.</p>
-                <Link className="text-link" href="/services">Explore service →</Link>
+                <Link className="text-link" href="/services">Explore service â†’</Link>
               </article>
-              <article className="service-card">
+              <article className={styles.serviceCard}>
                 <div className="icon-box">02</div>
                 <h3>Business logistics</h3>
                 <p>Shipment coordination designed to support stores, teams and multi-location operations.</p>
-                <Link className="text-link" href="/business">For businesses →</Link>
+                <Link className="text-link" href="/business">For businesses â†’</Link>
               </article>
-              <article className="service-card">
+              <article className={styles.serviceCard}>
                 <div className="icon-box">03</div>
                 <h3>COURIER RIDERS</h3>
                 <p>Join a professional delivery network built around movement and reliability.</p>
-                <Link className="text-link" href="/riders">Become a rider →</Link>
+                <Link className="text-link" href="/riders">Become a rider â†’</Link>
               </article>
             </div>
           </div>
@@ -118,13 +118,13 @@ export default function Home() {
 
         <section className="section section-soft">
           <div className="container audience-grid">
-            <article className="audience-card">
+            <article className={styles.audienceCard}>
               <span className="eyebrow" style={{ color: "#90baff" }}>For businesses</span>
               <h2>Make delivery part of your growth.</h2>
               <p>Send customer orders, coordinate pickups and manage multiple shipments from one partner.</p>
               <Link className="button" href="/business">Explore Business Solutions</Link>
             </article>
-            <article className="audience-card rider">
+            <article className={`${styles.audienceCard} ${styles.riderCard}`}>
               <span className="eyebrow" style={{ color: "#ffd2b3" }}>COURIER RIDERS</span>
               <h2>Your next route starts here.</h2>
               <p>Discover rider opportunities and join a professional delivery network.</p>
@@ -158,3 +158,4 @@ export default function Home() {
     </>
   );
 }
+
