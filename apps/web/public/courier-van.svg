@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 610" role="img" aria-labelledby="title desc">
+  <title id="title">COURIER delivery van</title>
+  <desc id="desc">A white COURIER van in a modern urban environment</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#eef5fc"/>
+      <stop offset="1" stop-color="#c9dceb"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#d2dce7"/>
+      <stop offset="1" stop-color="#aebaca"/>
+    </linearGradient>
+    <linearGradient id="van" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".75" stop-color="#edf2f6"/>
+      <stop offset="1" stop-color="#ccd7e2"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+  <rect width="820" height="610" fill="url(#sky)"/>
+  <circle cx="650" cy="105" r="72" fill="#fff" opacity=".7"/>
+  <g fill="#dfe8f1" stroke="#b9c9d8" stroke-width="2">
+    <rect x="18" y="230" width="170" height="230"/>
+    <rect x="58" y="155" width="190" height="305"/>
+    <rect x="596" y="188" width="205" height="272"/>
+  </g>
+  <g fill="#bacbd9">
+    <rect x="83" y="205" width="32" height="18"/><rect x="132" y="205" width="32" height="18"/>
+    <rect x="83" y="248" width="32" height="18"/><rect x="132" y="248" width="32" height="18"/>
+    <rect x="83" y="291" width="32" height="18"/><rect x="132" y="291" width="32" height="18"/>
+    <rect x="92" y="334" width="32" height="18"/><rect x="141" y="334" width="32" height="18"/>
+    <rect x="640" y="233" width="42" height="20"/><rect x="704" y="233" width="42" height="20"/>
+    <rect x="640" y="278" width="42" height="20"/><rect x="704" y="278" width="42" height="20"/>
+  </g>
+  <path d="M0 445H820V610H0Z" fill="url(#road)"/>
+  <path d="M0 445H820" stroke="#fff" stroke-width="7"/>
+  <path d="M0 535H820" stroke="#edf2f5" stroke-width="3" stroke-dasharray="30 24" opacity=".7"/>
+  <ellipse cx="445" cy="516" rx="290" ry="34" fill="#6f7d8b" opacity=".25" filter="url(#shadow)"/>
+  <g>
+    <path d="M205 318Q205 290 233 290H505V470H205Z" fill="url(#van)" stroke="#aebdcb" stroke-width="3"/>
+    <path d="M505 340H594Q620 340 638 363L688 423V470H505Z" fill="url(#van)" stroke="#aebdcb" stroke-width="3"/>
+    <path d="M524 354H588Q608 354 620 372L654 421H524Z" fill="#96aec1" stroke="#718a9d" stroke-width="3"/>
+    <path d="M524 354V421H654" fill="none" stroke="#fff" stroke-width="5" opacity=".7"/>
+    <rect x="205" y="430" width="483" height="40" rx="3" fill="#dde6ed"/>
+    <rect x="205" y="438" width="483" height="16" fill="#0866E8"/>
+    <rect x="588" y="438" width="100" height="16" fill="#FF6900"/>
+    <rect x="215" y="300" width="17" height="140" fill="#071B49" opacity=".08"/>
+    <g transform="translate(310 345)">
+      <rect width="64" height="64" rx="13" fill="#071B49"/>
+      <circle cx="32" cy="32" r="18" fill="none" stroke="#0866E8" stroke-width="7"/>
+      <path d="M32 14A18 18 0 0 1 50 32H32Z" fill="#FF6900"/>
+    </g>
+    <text x="390" y="370" fill="#071B49" font-family="Arial,sans-serif" font-size="42" font-weight="800" letter-spacing="3">COURIER</text>
+    <text x="392" y="398" fill="#64748B" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="5">XPRESS</text>
+    <circle cx="302" cy="470" r="52" fill="#202e3b"/><circle cx="302" cy="470" r="29" fill="#c8d3dc"/><circle cx="302" cy="470" r="12" fill="#718296"/>
+    <circle cx="590" cy="470" r="52" fill="#202e3b"/><circle cx="590" cy="470" r="29" fill="#c8d3dc"/><circle cx="590" cy="470" r="12" fill="#718296"/>
+    <rect x="642" y="420" width="36" height="13" rx="4" fill="#f9d49a"/>
+  </g>
+</svg>

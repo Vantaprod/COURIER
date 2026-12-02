@@ -1,0 +1,19 @@
+{
+  "name": "courier-platform",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:mobile": "npm --prefix apps/mobile start",
+    "dev:api": "npm --prefix apps/api run dev",
+    "build:web": "npm --prefix apps/web run build",
+    "build:api": "npm --prefix apps/api run build",
+    "lint:web": "npm --prefix apps/web run lint",
+    "typecheck:web": "npm --prefix apps/web exec tsc -- --noEmit",
+    "typecheck:mobile": "npm --prefix apps/mobile exec tsc -- --noEmit",
+    "typecheck:api": "npm --prefix apps/api run typecheck",
+    "test:api": "npm --prefix apps/api test",
+    "migrate:api": "npm --prefix apps/api run migrate",
+    "bootstrap-admin": "npm --prefix apps/api run bootstrap-admin"
+  }
+}
