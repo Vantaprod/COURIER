@@ -8,6 +8,7 @@ import {
   isLocationSharingState,
   type DeliveryState,
 } from './domain/delivery-state.js';
+import { validateLocationEvent } from './domain/location-validation.js';
 
 export interface Partner {
   id: string;
@@ -96,6 +97,18 @@ const cancelBodySchema = z
   .object({ reason: z.string().trim().max(500).optional() })
   .optional();
 
+const locationBodySchema = z.object({
+  eventId: z.string().uuid(),
+  deliveryId: z.string().uuid(),
+  riderId: z.string().uuid(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracyMeters: z.number().min(0).max(200),
+  headingDegrees: z.number().min(0).max(360).optional(),
+  speedMetersPerSecond: z.number().min(0).max(60).optional(),
+  recordedAt: z.string().datetime({ offset: true }),
+});
+
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   app.decorateRequest('partner', null);
 
@@ -119,17 +132,14 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     request.partner = partner;
   });
 
-  // ---------- Health ----------
   app.get('/health', async (request) => ({
     ok: true,
     partner: request.partner,
     timestamp: new Date().toISOString(),
   }));
 
-  // ---------- Partner self ----------
   app.get('/partners/me', async (request) => ({ partner: request.partner }));
 
-  // ---------- List shipments (paginated) ----------
   app.get('/shipments', async (request, reply) => {
     const partner = request.partner!;
     const parsed = listShipmentsQuery.safeParse(request.query);
@@ -182,7 +192,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     };
   });
 
-  // ---------- Retrieve shipment ----------
   app.get<{ Params: { id: string } }>('/shipments/:id', async (request, reply) => {
     const partner = request.partner!;
     const { id } = request.params;
@@ -206,7 +215,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     return shipment;
   });
 
-  // ---------- Tracking ----------
   app.get<{ Params: { id: string } }>('/shipments/:id/tracking', async (request, reply) => {
     const partner = request.partner!;
     const { id } = request.params;
@@ -273,7 +281,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     };
   });
 
-  // ---------- Create shipment ----------
   app.post('/shipments', async (request, reply) => {
     const body = createShipmentSchema.safeParse(request.body);
     if (!body.success) {
@@ -359,7 +366,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     }
   });
 
-  // ---------- Cancel shipment ----------
   app.post<{ Params: { id: string } }>('/shipments/:id/cancel', async (request, reply) => {
     const partner = request.partner!;
     const { id } = request.params;
@@ -464,5 +470,98 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     } finally {
       client.release();
     }
+  });
+
+  // ---------- Driver Location Ingestion (Partner Fleet) ----------
+  app.post('/driver/location', async (request, reply) => {
+    const partner = request.partner!;
+    const parsed = locationBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Location data is invalid.',
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    const body = parsed.data;
+
+    // 1. Verify tenant isolation: Does this partner own the delivery?
+    const ownership = await pool.query<{ deliveryId: string; state: DeliveryState; riderId: string | null }>(
+      `SELECT d.id AS "deliveryId", d.state, a.rider_id AS "riderId"
+       FROM deliveries d
+       JOIN shipments s ON s.id = d.shipment_id
+       LEFT JOIN delivery_assignments a ON a.delivery_id = d.id AND a.ended_at IS NULL
+       WHERE s.partner_id = $1 AND d.id = $2`,
+      [partner.id, body.deliveryId],
+    );
+    const delivery = ownership.rows[0];
+
+    if (!delivery) {
+      return reply.code(403).send({
+        error: 'FORBIDDEN',
+        message: 'You do not have permission to update this shipment, or it does not exist.',
+      });
+    }
+
+    // 2. Verify location sharing is active for this delivery state
+    if (!isLocationSharingState(delivery.state)) {
+      return reply.code(409).send({
+        error: 'DELIVERY_NOT_ACTIVE',
+        message: 'Location updates are closed for this delivery state.',
+      });
+    }
+
+    // 3. Validate GPS event
+    // Get previous location to check speed / timestamp advancement
+    const previousResult = await pool.query<{ latitude: number; longitude: number; recordedAt: Date }>(
+      `SELECT ST_Y(point::geometry) AS latitude, ST_X(point::geometry) AS longitude, recorded_at AS "recordedAt"
+       FROM rider_locations
+       WHERE delivery_id = $1
+       ORDER BY recorded_at DESC LIMIT 1`,
+      [body.deliveryId],
+    );
+    const previous = previousResult.rows[0]
+      ? {
+          latitude: previousResult.rows[0].latitude,
+          longitude: previousResult.rows[0].longitude,
+          recordedAt: new Date(previousResult.rows[0].recordedAt),
+        }
+      : undefined;
+
+    const validationMessage = validateLocationEvent(body, new Date(), previous);
+    if (validationMessage) {
+      return reply.code(422).send({ error: 'INVALID_LOCATION_EVENT', message: validationMessage });
+    }
+
+    // 4. Insert location
+    const locationInsert = await pool.query(
+      `INSERT INTO rider_locations (
+         client_event_id, rider_id, delivery_id, point, accuracy_meters,
+         heading_degrees, speed_meters_per_second, recorded_at
+       ) VALUES (
+         $1, $2, $3, ST_SetSRID(ST_MakePoint($4, $5), 4326)::geography,
+         $6, $7, $8, $9
+       )
+       ON CONFLICT (rider_id, client_event_id) DO NOTHING
+       RETURNING id`,
+      [
+        body.eventId,
+        body.riderId,
+        body.deliveryId,
+        body.longitude,
+        body.latitude,
+        body.accuracyMeters,
+        body.headingDegrees ?? null,
+        body.speedMetersPerSecond ?? null,
+        body.recordedAt,
+      ],
+    );
+
+    if (locationInsert.rowCount === 0) {
+      return reply.code(202).send({ accepted: true, duplicate: true, eventId: body.eventId });
+    }
+
+    // NOTE: WebSocket broadcast will be added in Priority 9 (Webhook/Event distribution)
+    return reply.code(202).send({ accepted: true, eventId: body.eventId });
   });
 }
