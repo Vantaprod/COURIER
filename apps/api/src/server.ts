@@ -1930,7 +1930,7 @@ async function transitionDelivery(
 
 async function start() {
   const app = await buildServer();
-  await app.register(apiV1Plugin, { prefix: '/api/v1' });
+  await app.register(apiV1Plugin, { prefix: '/api/v1', maps });
   await pool.query('SELECT 1');
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }

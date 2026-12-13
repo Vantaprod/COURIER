@@ -1,4 +1,4 @@
-﻿-- Migration 002: Public API & Partner Infrastructure
+-- Migration 002: Public API & Partner Infrastructure
 
 CREATE TYPE partner_status AS ENUM ('SANDBOX', 'PRODUCTION', 'SUSPENDED');
 
@@ -55,11 +55,9 @@ CREATE TABLE api_usage_logs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Allow shipments to be created by Partners OR Customers
 ALTER TABLE shipments ADD COLUMN partner_id uuid REFERENCES partners(id);
 ALTER TABLE shipments ALTER COLUMN customer_id DROP NOT NULL;
 
--- Ensure a shipment has at least one owner
 ALTER TABLE shipments ADD CONSTRAINT shipment_owner_check CHECK (
   (customer_id IS NOT NULL AND partner_id IS NULL) OR 
   (customer_id IS NULL AND partner_id IS NOT NULL)

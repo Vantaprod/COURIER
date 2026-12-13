@@ -109,6 +109,17 @@ const locationBodySchema = z.object({
   recordedAt: z.string().datetime({ offset: true }),
 });
 
+const eventSchema = z.object({
+  state: z.enum([
+    'CREATED', 'PAYMENT_PENDING', 'CONFIRMED', 'SEARCHING_FOR_RIDER',
+    'RIDER_ASSIGNED', 'RIDER_EN_ROUTE_TO_PICKUP', 'RIDER_ARRIVED_AT_PICKUP',
+    'PARCEL_PICKED_UP', 'IN_TRANSIT', 'RIDER_ARRIVED_AT_DESTINATION',
+    'DELIVERED', 'CANCELLED', 'FAILED', 'RETURN_REQUESTED',
+    'RETURN_IN_TRANSIT', 'RETURNED', 'DELIVERY_DISPUTED'
+  ]),
+  details: z.record(z.string(), z.unknown()).optional(),
+});
+
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   app.decorateRequest('partner', null);
 
@@ -472,7 +483,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     }
   });
 
-  // ---------- Driver Location Ingestion (Partner Fleet) ----------
   app.post('/driver/location', async (request, reply) => {
     const partner = request.partner!;
     const parsed = locationBodySchema.safeParse(request.body);
@@ -485,7 +495,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     }
     const body = parsed.data;
 
-    // 1. Verify tenant isolation: Does this partner own the delivery?
     const ownership = await pool.query<{ deliveryId: string; state: DeliveryState; riderId: string | null }>(
       `SELECT d.id AS "deliveryId", d.state, a.rider_id AS "riderId"
        FROM deliveries d
@@ -503,7 +512,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       });
     }
 
-    // 2. Verify location sharing is active for this delivery state
     if (!isLocationSharingState(delivery.state)) {
       return reply.code(409).send({
         error: 'DELIVERY_NOT_ACTIVE',
@@ -511,8 +519,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       });
     }
 
-    // 3. Validate GPS event
-    // Get previous location to check speed / timestamp advancement
     const previousResult = await pool.query<{ latitude: number; longitude: number; recordedAt: Date }>(
       `SELECT ST_Y(point::geometry) AS latitude, ST_X(point::geometry) AS longitude, recorded_at AS "recordedAt"
        FROM rider_locations
@@ -533,7 +539,6 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       return reply.code(422).send({ error: 'INVALID_LOCATION_EVENT', message: validationMessage });
     }
 
-    // 4. Insert location
     const locationInsert = await pool.query(
       `INSERT INTO rider_locations (
          client_event_id, rider_id, delivery_id, point, accuracy_meters,
@@ -545,15 +550,8 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
        ON CONFLICT (rider_id, client_event_id) DO NOTHING
        RETURNING id`,
       [
-        body.eventId,
-        body.riderId,
-        body.deliveryId,
-        body.longitude,
-        body.latitude,
-        body.accuracyMeters,
-        body.headingDegrees ?? null,
-        body.speedMetersPerSecond ?? null,
-        body.recordedAt,
+        body.eventId, body.riderId, body.deliveryId, body.longitude, body.latitude,
+        body.accuracyMeters, body.headingDegrees ?? null, body.speedMetersPerSecond ?? null, body.recordedAt,
       ],
     );
 
@@ -561,7 +559,116 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       return reply.code(202).send({ accepted: true, duplicate: true, eventId: body.eventId });
     }
 
-    // NOTE: WebSocket broadcast will be added in Priority 9 (Webhook/Event distribution)
     return reply.code(202).send({ accepted: true, eventId: body.eventId });
+  });
+
+  app.post<{ Params: { id: string } }>('/shipments/:id/events', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+
+    const body = eventSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Event data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+
+    const { state: nextState, details } = body.data;
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const found = await client.query<{
+        deliveryId: string;
+        state: DeliveryState;
+        riderId: string | null;
+      }>(
+        `SELECT d.id AS "deliveryId", d.state, a.rider_id AS "riderId"
+         FROM shipments s
+         JOIN deliveries d ON d.shipment_id = s.id
+         LEFT JOIN delivery_assignments a ON a.delivery_id = d.id AND a.ended_at IS NULL
+         WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)
+         FOR UPDATE OF d`,
+        [partner.id, id],
+      );
+      const row = found.rows[0];
+
+      if (!row) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Shipment not found.' });
+      }
+
+      const currentState = row.state;
+
+      if (!canTransition(currentState, nextState)) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'INVALID_STATE_TRANSITION',
+          message: `Cannot transition from ${currentState} to ${nextState}.`,
+          currentState,
+        });
+      }
+
+      await client.query(
+        `UPDATE deliveries
+         SET state = $1, updated_at = now(),
+             current_rider_id = CASE WHEN $1 IN ('DELIVERED', 'CANCELLED', 'RETURNED') THEN NULL ELSE current_rider_id END
+         WHERE id = $2`,
+        [nextState, row.deliveryId],
+      );
+
+      if (['DELIVERED', 'CANCELLED', 'RETURNED'].includes(nextState)) {
+        await client.query(
+          `UPDATE delivery_assignments SET ended_at = now(), tracking_enabled = false
+           WHERE delivery_id = $1 AND ended_at IS NULL`,
+          [row.deliveryId],
+        );
+        await client.query(
+          `UPDATE tracking_sessions SET revoked_at = now()
+           WHERE delivery_id = $1 AND revoked_at IS NULL`,
+          [row.deliveryId],
+        );
+        if (row.riderId) {
+          await client.query(
+            `UPDATE rider_profiles SET available = true WHERE user_id = $1`,
+            [row.riderId],
+          );
+        }
+      }
+
+      await client.query(
+        `INSERT INTO delivery_events
+           (delivery_id, event_type, from_state, to_state, details)
+         VALUES ($1, 'PARTNER_STATE_UPDATE', $2, $3, $4::jsonb)`,
+        [
+          row.deliveryId,
+          currentState,
+          nextState,
+          JSON.stringify({
+            source: 'partner_api',
+            partnerId: partner.id,
+            ...details,
+          }),
+        ],
+      );
+
+      await client.query('COMMIT');
+
+      return {
+        deliveryId: row.deliveryId,
+        state: nextState,
+        previousState: currentState,
+        updatedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'State update failed.' });
+    } finally {
+      client.release();
+    }
   });
 }
