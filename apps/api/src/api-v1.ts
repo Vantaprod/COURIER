@@ -1,0 +1,468 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { pool } from './db.js';
+import type { MapsProvider } from './maps/provider.js';
+import {
+  canTransition,
+  isLocationSharingState,
+  type DeliveryState,
+} from './domain/delivery-state.js';
+
+export interface Partner {
+  id: string;
+  name: string;
+  email: string;
+  status: 'SANDBOX' | 'PRODUCTION' | 'SUSPENDED';
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    partner: Partner | null;
+  }
+}
+
+export interface ApiV1Options extends FastifyPluginOptions {
+  maps: MapsProvider;
+}
+
+const KEY_PREFIX_LENGTH = 16;
+
+export function hashApiKey(key: string): string {
+  return createHash('sha256').update(key).digest('hex');
+}
+
+export function generateApiKey(environment: 'test' | 'live') {
+  const envPrefix = environment === 'test' ? 'cr_test' : 'cr_live';
+  const random = randomBytes(24).toString('base64url');
+  const fullKey = `${envPrefix}_${random}`;
+  return { fullKey, prefix: fullKey.slice(0, KEY_PREFIX_LENGTH), hash: hashApiKey(fullKey) };
+}
+
+function extractApiKey(request: FastifyRequest): string | null {
+  const authHeader = request.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const apiKey = request.headers['x-api-key'];
+  if (typeof apiKey === 'string') return apiKey.trim();
+  return null;
+}
+
+async function verifyApiKey(key: string): Promise<Partner | null> {
+  if (!key || key.length < 8) return null;
+  const prefix = key.slice(0, KEY_PREFIX_LENGTH);
+  const result = await pool.query<{ id: string; partner_id: string; key_hash: string }>(
+    `SELECT id, partner_id, key_hash FROM partner_api_keys
+     WHERE key_prefix = $1 AND revoked_at IS NULL`,
+    [prefix],
+  );
+  const suppliedHash = Buffer.from(hashApiKey(key), 'hex');
+  for (const row of result.rows) {
+    const expectedHash = Buffer.from(row.key_hash, 'hex');
+    if (suppliedHash.length === expectedHash.length && timingSafeEqual(suppliedHash, expectedHash)) {
+      await pool.query(`UPDATE partner_api_keys SET last_used_at = now() WHERE id = $1`, [row.id]);
+      const partner = await pool.query<Partner>(
+        `SELECT id, name, email, status FROM partners WHERE id = $1`,
+        [row.partner_id],
+      );
+      const found = partner.rows[0];
+      if (!found || found.status === 'SUSPENDED') return null;
+      return found;
+    }
+  }
+  return null;
+}
+
+const createShipmentSchema = z.object({
+  pickupAddress: z.string().trim().min(5).max(500),
+  destinationAddress: z.string().trim().min(5).max(500),
+  description: z.string().trim().max(500).optional(),
+  pickupContactName: z.string().trim().max(120).optional(),
+  pickupContactPhone: z.string().trim().regex(/^\+?[1-9]\d{6,14}$/).optional(),
+  destinationContactName: z.string().trim().max(120).optional(),
+  destinationContactPhone: z.string().trim().regex(/^\+?[1-9]\d{6,14}$/).optional(),
+  deliveryInstructions: z.string().trim().max(1000).optional(),
+  externalOrderReference: z.string().trim().max(120).optional(),
+});
+
+const listShipmentsQuery = z.object({
+  status: z.string().trim().max(40).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const cancelBodySchema = z
+  .object({ reason: z.string().trim().max(500).optional() })
+  .optional();
+
+export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
+  app.decorateRequest('partner', null);
+
+  app.addHook('preHandler', async (request, reply) => {
+    const key = extractApiKey(request);
+    if (!key) {
+      reply.code(401).send({
+        error: 'UNAUTHENTICATED',
+        message: 'Provide an API key via "Authorization: Bearer <key>" or "x-api-key".',
+      });
+      return;
+    }
+    const partner = await verifyApiKey(key);
+    if (!partner) {
+      reply.code(401).send({
+        error: 'INVALID_API_KEY',
+        message: 'API key is invalid, revoked, or partner is suspended.',
+      });
+      return;
+    }
+    request.partner = partner;
+  });
+
+  // ---------- Health ----------
+  app.get('/health', async (request) => ({
+    ok: true,
+    partner: request.partner,
+    timestamp: new Date().toISOString(),
+  }));
+
+  // ---------- Partner self ----------
+  app.get('/partners/me', async (request) => ({ partner: request.partner }));
+
+  // ---------- List shipments (paginated) ----------
+  app.get('/shipments', async (request, reply) => {
+    const partner = request.partner!;
+    const parsed = listShipmentsQuery.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'INVALID_QUERY',
+        message: 'Query parameters are invalid.',
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    const { status, limit, offset } = parsed.data;
+
+    const where: string[] = ['s.partner_id = $1'];
+    const params: unknown[] = [partner.id];
+    if (status) {
+      params.push(status);
+      where.push(`d.state::text = $${params.length}`);
+    }
+
+    const countRes = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM shipments s JOIN deliveries d ON d.shipment_id = s.id
+       WHERE ${where.join(' AND ')}`,
+      params,
+    );
+    const total = Number(countRes.rows[0].count);
+
+    params.push(limit, offset);
+    const listRes = await pool.query(
+      `SELECT d.id AS "deliveryId", s.id AS "shipmentId", s.tracking_code AS "trackingCode",
+              d.state, s.external_order_reference AS "externalOrderReference",
+              s.parcel_description AS "description",
+              s.pickup_address AS "pickupAddress", s.destination_address AS "destinationAddress",
+              s.created_at AS "createdAt", d.updated_at AS "updatedAt"
+       FROM shipments s JOIN deliveries d ON d.shipment_id = s.id
+       WHERE ${where.join(' AND ')}
+       ORDER BY s.created_at DESC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+
+    return {
+      shipments: listRes.rows,
+      pagination: {
+        total,
+        limit,
+        offset,
+        hasMore: offset + listRes.rows.length < total,
+      },
+    };
+  });
+
+  // ---------- Retrieve shipment ----------
+  app.get<{ Params: { id: string } }>('/shipments/:id', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+
+    const result = await pool.query(
+      `SELECT d.id AS "deliveryId", s.id AS "shipmentId", s.tracking_code AS "trackingCode",
+              d.state, s.external_order_reference AS "externalOrderReference",
+              s.parcel_description AS "description",
+              s.pickup_address AS "pickupAddress", s.destination_address AS "destinationAddress",
+              ST_Y(s.pickup_point) AS "pickupLat", ST_X(s.pickup_point) AS "pickupLng",
+              ST_Y(s.destination_point) AS "destinationLat", ST_X(s.destination_point) AS "destinationLng",
+              s.created_at AS "createdAt", d.updated_at AS "updatedAt"
+       FROM shipments s JOIN deliveries d ON d.shipment_id = s.id
+       WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)`,
+      [partner.id, id],
+    );
+    const shipment = result.rows[0];
+    if (!shipment) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Shipment not found.' });
+    }
+    return shipment;
+  });
+
+  // ---------- Tracking ----------
+  app.get<{ Params: { id: string } }>('/shipments/:id/tracking', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+
+    const result = await pool.query<{
+      deliveryId: string; state: DeliveryState;
+      riderId: string | null; sharingEnabled: boolean;
+      riderName: string | null; vehicleLabel: string | null;
+      pickupLat: number; pickupLng: number;
+      destinationLat: number; destinationLng: number;
+      lastLat: number | null; lastLng: number | null; lastRecordedAt: Date | null;
+    }>(
+      `SELECT d.id AS "deliveryId", d.state,
+              a.rider_id AS "riderId", COALESCE(a.tracking_enabled, false) AS "sharingEnabled",
+              rp.public_name AS "riderName", rp.vehicle_label AS "vehicleLabel",
+              ST_Y(s.pickup_point) AS "pickupLat", ST_X(s.pickup_point) AS "pickupLng",
+              ST_Y(s.destination_point) AS "destinationLat", ST_X(s.destination_point) AS "destinationLng",
+              ST_Y(l.point::geometry) AS "lastLat", ST_X(l.point::geometry) AS "lastLng",
+              l.recorded_at AS "lastRecordedAt"
+       FROM shipments s
+       JOIN deliveries d ON d.shipment_id = s.id
+       LEFT JOIN delivery_assignments a ON a.delivery_id = d.id AND a.ended_at IS NULL
+       LEFT JOIN rider_profiles rp ON rp.user_id = a.rider_id
+       LEFT JOIN LATERAL (
+         SELECT point, recorded_at FROM rider_locations
+         WHERE delivery_id = d.id AND rider_id = a.rider_id
+         ORDER BY recorded_at DESC LIMIT 1
+       ) l ON true
+       WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)`,
+      [partner.id, id],
+    );
+    const tracking = result.rows[0];
+    if (!tracking) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Shipment not found.' });
+    }
+
+    const events = await pool.query(
+      `SELECT event_type AS "eventType", from_state AS "fromState",
+              to_state AS "toState", recorded_at AS "recordedAt"
+       FROM delivery_events WHERE delivery_id = $1 ORDER BY recorded_at ASC`,
+      [tracking.deliveryId],
+    );
+
+    const stale = !tracking.lastRecordedAt
+      ? true
+      : Date.now() - new Date(tracking.lastRecordedAt).getTime() > 45_000;
+    const sharingActive =
+      tracking.sharingEnabled && isLocationSharingState(tracking.state) && !stale;
+
+    return {
+      deliveryId: tracking.deliveryId,
+      state: tracking.state,
+      pickup: { latitude: tracking.pickupLat, longitude: tracking.pickupLng },
+      destination: { latitude: tracking.destinationLat, longitude: tracking.destinationLng },
+      rider: tracking.riderId
+        ? { name: tracking.riderName, vehicle: tracking.vehicleLabel }
+        : null,
+      location: sharingActive && tracking.lastLat !== null
+        ? { latitude: tracking.lastLat, longitude: tracking.lastLng,
+            recordedAt: tracking.lastRecordedAt, stale: false }
+        : null,
+      trackingActive: sharingActive,
+      events: events.rows,
+    };
+  });
+
+  // ---------- Create shipment ----------
+  app.post('/shipments', async (request, reply) => {
+    const body = createShipmentSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Request data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    const partner = request.partner!;
+
+    let pickup;
+    let destination;
+    try {
+      [pickup, destination] = await Promise.all([
+        opts.maps.geocode(body.data.pickupAddress),
+        opts.maps.geocode(body.data.destinationAddress),
+      ]);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Google Maps provider is not configured.') {
+        return reply.code(503).send({
+          error: 'MAPS_PROVIDER_NOT_CONFIGURED',
+          message: 'Address and routing services are not configured on this server.',
+        });
+      }
+      if (error instanceof Error && error.message.startsWith('Address could not be geocoded')) {
+        return reply.code(422).send({ error: 'ADDRESS_NOT_FOUND', message: error.message });
+      }
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Shipment could not be created.' });
+    }
+
+    const trackingCode = `CR-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const deliveryId = randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const shipment = await client.query<{ id: string }>(
+        `INSERT INTO shipments (
+           partner_id, tracking_code, external_order_reference, parcel_description,
+           pickup_address, pickup_point, pickup_contact_name, pickup_contact_phone,
+           destination_address, destination_point, destination_contact_name,
+           destination_contact_phone, delivery_instructions
+         ) VALUES (
+           $1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($6, $7), 4326), $8, $9,
+           $10, ST_SetSRID(ST_MakePoint($11, $12), 4326), $13, $14, $15
+         ) RETURNING id`,
+        [
+          partner.id, trackingCode, body.data.externalOrderReference ?? null,
+          body.data.description ?? null, pickup.formattedAddress,
+          pickup.longitude, pickup.latitude,
+          body.data.pickupContactName ?? null, body.data.pickupContactPhone ?? null,
+          destination.formattedAddress, destination.longitude, destination.latitude,
+          body.data.destinationContactName ?? null, body.data.destinationContactPhone ?? null,
+          body.data.deliveryInstructions ?? null,
+        ],
+      );
+      await client.query(
+        `INSERT INTO deliveries (id, shipment_id, state) VALUES ($1, $2, 'CREATED')`,
+        [deliveryId, shipment.rows[0].id],
+      );
+      await client.query(
+        `INSERT INTO delivery_events (delivery_id, event_type, to_state, details)
+         VALUES ($1, 'DELIVERY_CREATED', 'CREATED', $2::jsonb)`,
+        [deliveryId, JSON.stringify({ source: 'partner_api', partnerId: partner.id })],
+      );
+      await client.query('COMMIT');
+
+      return reply.code(201).send({
+        deliveryId,
+        shipmentId: shipment.rows[0].id,
+        trackingCode,
+        state: 'CREATED',
+        pickup: { address: pickup.formattedAddress, latitude: pickup.latitude, longitude: pickup.longitude },
+        destination: { address: destination.formattedAddress, latitude: destination.latitude, longitude: destination.longitude },
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Shipment could not be created.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // ---------- Cancel shipment ----------
+  app.post<{ Params: { id: string } }>('/shipments/:id/cancel', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const bodyCheck = cancelBodySchema.safeParse(request.body ?? {});
+    const reason = bodyCheck.success ? bodyCheck.data?.reason : undefined;
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const found = await client.query<{
+        deliveryId: string;
+        state: DeliveryState;
+        riderId: string | null;
+      }>(
+        `SELECT d.id AS "deliveryId", d.state, a.rider_id AS "riderId"
+         FROM shipments s
+         JOIN deliveries d ON d.shipment_id = s.id
+         LEFT JOIN delivery_assignments a ON a.delivery_id = d.id AND a.ended_at IS NULL
+         WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)
+         FOR UPDATE OF d`,
+        [partner.id, id],
+      );
+      const row = found.rows[0];
+
+      if (!row) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Shipment not found.' });
+      }
+
+      if (row.state === 'CANCELLED') {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'ALREADY_CANCELLED',
+          message: 'Shipment is already cancelled.',
+          currentState: row.state,
+        });
+      }
+
+      if (row.state === 'DELIVERED' || row.state === 'RETURNED') {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'CANNOT_CANCEL',
+          message: `Shipment is already ${row.state}.`,
+          currentState: row.state,
+        });
+      }
+
+      if (!canTransition(row.state, 'CANCELLED')) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'CANNOT_CANCEL',
+          message: `Cancellation is not valid from ${row.state}. Use FAILED or RETURN_REQUESTED instead.`,
+          currentState: row.state,
+        });
+      }
+
+      await client.query(
+        `UPDATE deliveries
+         SET state = 'CANCELLED', updated_at = now(), current_rider_id = NULL
+         WHERE id = $1`,
+        [row.deliveryId],
+      );
+      await client.query(
+        `UPDATE delivery_assignments
+         SET ended_at = now(), tracking_enabled = false
+         WHERE delivery_id = $1 AND ended_at IS NULL`,
+        [row.deliveryId],
+      );
+      if (row.riderId) {
+        await client.query(
+          `UPDATE rider_profiles SET available = true WHERE user_id = $1`,
+          [row.riderId],
+        );
+      }
+      await client.query(
+        `INSERT INTO delivery_events
+           (delivery_id, event_type, from_state, to_state, details)
+         VALUES ($1, 'SHIPMENT_CANCELLED', $2, 'CANCELLED', $3::jsonb)`,
+        [
+          row.deliveryId,
+          row.state,
+          JSON.stringify({
+            source: 'partner_api',
+            partnerId: partner.id,
+            reason: reason ?? null,
+          }),
+        ],
+      );
+      await client.query('COMMIT');
+
+      return {
+        deliveryId: row.deliveryId,
+        state: 'CANCELLED',
+        previousState: row.state,
+        cancelledAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Cancellation failed.' });
+    } finally {
+      client.release();
+    }
+  });
+}
