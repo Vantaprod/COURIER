@@ -1,13 +1,11 @@
-import { readFile } from 'node:fs/promises';
+﻿import { readFile, readdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool } from './db.js';
 
 const directory = dirname(fileURLToPath(import.meta.url));
-const migration = await readFile(
-  resolve(directory, 'migrations', '001_initial.sql'),
-  'utf8',
-);
+const migrationsDir = resolve(directory, 'migrations');
+
 const client = await pool.connect();
 
 try {
@@ -18,23 +16,40 @@ try {
        applied_at timestamptz NOT NULL DEFAULT now()
      )`,
   );
-  const applied = await client.query(
-    `SELECT 1 FROM schema_migrations WHERE version = '001_initial'`,
-  );
-  if (applied.rowCount !== 0) {
-    await client.query('COMMIT');
-    console.log('Migration 001_initial.sql is already applied');
-  } else {
-    await client.query(migration);
-    await client.query(
-      `INSERT INTO schema_migrations (version) VALUES ('001_initial')`,
+  await client.query('COMMIT');
+
+  const files = await readdir(migrationsDir);
+  const sqlFiles = files.filter(f => f.endsWith('.sql')).sort();
+
+  for (const file of sqlFiles) {
+    const version = file.replace('.sql', '');
+    const applied = await client.query(
+      `SELECT 1 FROM schema_migrations WHERE version = $1`,
+      [version],
     );
-    await client.query('COMMIT');
-    console.log('Applied migration 001_initial.sql');
+    if (applied.rowCount !== 0) {
+      console.log(`Migration ${file} is already applied`);
+      continue;
+    }
+
+    const sql = await readFile(resolve(migrationsDir, file), 'utf8');
+    await client.query('BEGIN');
+    try {
+      await client.query(sql);
+      await client.query(
+        `INSERT INTO schema_migrations (version) VALUES ($1)`,
+        [version],
+      );
+      await client.query('COMMIT');
+      console.log(`Applied migration ${file}`);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
   }
 } catch (error) {
-  await client.query('ROLLBACK');
-  throw error;
+  console.error('Migration failed:', error);
+  process.exitCode = 1;
 } finally {
   client.release();
   await pool.end();

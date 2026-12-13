@@ -11,7 +11,8 @@ export default function TrackPage() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);`n    const initialCode = params.get("trackingCode") || params.get("number");
+    const params = new URLSearchParams(window.location.search);
+    const initialCode = params.get("trackingCode") || params.get("number");
     if (initialCode) {
       setNumber(initialCode);
       setTrackingCode(initialCode.toUpperCase());
@@ -55,4 +56,3 @@ export default function TrackPage() {
     </PageFrame>
   );
 }
-
