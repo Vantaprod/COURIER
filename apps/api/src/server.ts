@@ -22,6 +22,8 @@ import {
 } from './domain/location-validation.js';
 import { GoogleMapsProvider, type RouteEstimate } from './maps/provider.js';
 import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
+import { apiV1Plugin } from './api-v1.js';
+import { apiV1Plugin } from './api-v1.js';
 
 type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
 
@@ -1928,6 +1930,7 @@ async function transitionDelivery(
 
 async function start() {
   const app = await buildServer();
+  await app.register(apiV1Plugin, { prefix: '/api/v1' });
   await pool.query('SELECT 1');
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }
