@@ -7,30 +7,47 @@ export const TEST_API_KEY_HASH = hashApiKey(TEST_API_KEY);
 export const TEST_API_KEY_PREFIX = TEST_API_KEY.slice(0, 16);
 
 export const TEST_PARTNER: Partner = {
-  id: '11111111-1111-1111-1111-111111111111',
+  id: '11111111-1111-4111-8111-111111111111',
   name: 'Test Partner',
   email: 'test@partner.example',
   status: 'SANDBOX',
 };
 
-export const TEST_KEY_ID = '22222222-2222-2222-2222-222222222222';
+export const TEST_KEY_ID = '22222222-2222-4222-8222-222222222222';
 
-type SqlMatcher = (sql: string) => boolean;
-
-interface MockPoolResponses {
-  /** Return row for partner_api_keys lookup (null = key not found → INVALID_API_KEY) */
-  keyLookup?: { partner: Partner } | null;
+export interface IdempotencyEntry {
+  requestHash: string;
+  statusCode: number | null;
+  responseBody: unknown;
+  completed: boolean;
 }
 
-/**
- * Installs a spy on pool.query that returns rows based on SQL content.
- * Call in beforeEach. Restore in afterEach with vi.restoreAllMocks().
- */
-export function installPoolMock(responses: MockPoolResponses) {
-  const spy = vi.spyOn(pool, 'query');
+export type IdempotencyStore = Map<string, IdempotencyEntry>;
 
-  const respond = (sql: string) => {
-    // Partner API key lookup
+export interface MockPoolResponses {
+  keyLookup?: { partner: Partner } | null;
+  shipmentRows?: Array<Record<string, unknown>>;
+  deliveryRows?: Array<Record<string, unknown>>;
+  eventRows?: Array<Record<string, unknown>>;
+}
+
+export interface InstallOptions {
+  idempotencyStore?: IdempotencyStore;
+}
+
+export function installPoolMock(
+  responses: MockPoolResponses,
+  options?: InstallOptions,
+) {
+  const shipmentRows = responses.shipmentRows ?? [];
+  const deliveryRows = responses.deliveryRows ?? [];
+  const eventRows = responses.eventRows ?? [];
+  const store: IdempotencyStore = options?.idempotencyStore ?? new Map();
+
+  const respond = (sql: string, params?: unknown[]) => {
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+      return { rows: [], rowCount: 0 };
+    }
     if (sql.includes('FROM partner_api_keys') && sql.includes('WHERE key_prefix')) {
       if (!responses.keyLookup) return { rows: [], rowCount: 0 };
       return {
@@ -42,34 +59,102 @@ export function installPoolMock(responses: MockPoolResponses) {
         rowCount: 1,
       };
     }
-    // UPDATE last_used_at
     if (sql.includes('UPDATE partner_api_keys') && sql.includes('last_used_at')) {
       return { rows: [], rowCount: 1 };
     }
-    // Partner lookup
     if (sql.includes('FROM partners') && sql.includes('WHERE id')) {
       if (!responses.keyLookup) return { rows: [], rowCount: 0 };
       return { rows: [responses.keyLookup.partner], rowCount: 1 };
     }
+    if (sql.includes('INSERT INTO api_usage_logs')) {
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('FROM idempotency_keys') && sql.includes('WHERE partner_id')) {
+      const partnerId = params?.[0] as string | undefined;
+      const key = params?.[1] as string | undefined;
+      if (!partnerId || !key) return { rows: [], rowCount: 0 };
+      const entry = store.get(`${partnerId}:${key}`);
+      if (!entry) return { rows: [], rowCount: 0 };
+      return {
+        rows: [{
+          request_hash: entry.requestHash,
+          status_code: entry.statusCode,
+          response_body: entry.responseBody,
+          completed_at: entry.completed ? new Date() : null,
+        }],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes('INSERT INTO idempotency_keys')) {
+      const partnerId = params?.[0] as string;
+      const key = params?.[1] as string;
+      const requestHash = params?.[2] as string;
+      store.set(`${partnerId}:${key}`, {
+        requestHash,
+        statusCode: null,
+        responseBody: null,
+        completed: false,
+      });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE idempotency_keys')) {
+      const partnerId = params?.[0] as string;
+      const key = params?.[1] as string;
+      const statusCode = params?.[2] as number;
+      const responseBodyRaw = params?.[3] as string;
+      const entry = store.get(`${partnerId}:${key}`);
+      if (entry) {
+        entry.statusCode = statusCode;
+        try {
+          entry.responseBody = JSON.parse(responseBodyRaw);
+        } catch {
+          entry.responseBody = responseBodyRaw;
+        }
+        entry.completed = true;
+      }
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('DELETE FROM idempotency_keys')) {
+      const partnerId = params?.[0] as string;
+      const key = params?.[1] as string;
+      store.delete(`${partnerId}:${key}`);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('FROM delivery_events')) {
+      return { rows: eventRows, rowCount: eventRows.length };
+    }
+    if (sql.includes('INSERT INTO delivery_events')) {
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('FROM shipments s') && sql.includes('JOIN deliveries d')) {
+      return { rows: shipmentRows, rowCount: shipmentRows.length };
+    }
+    if (sql.includes('FROM deliveries d') && sql.includes('JOIN shipments s')) {
+      return { rows: deliveryRows, rowCount: deliveryRows.length };
+    }
     return { rows: [], rowCount: 0 };
   };
 
-  spy.mockImplementation(async (sql: unknown) => {
-    return respond(String(sql)) as never;
-  });
+  const querySpy = vi
+    .spyOn(pool, 'query')
+    .mockImplementation(async (sql: unknown, params?: unknown) => {
+      return respond(String(sql), params as unknown[] | undefined) as never;
+    });
 
-  return spy;
+  const fakeClient = { query: querySpy, release: vi.fn() };
+  vi.spyOn(pool, 'connect').mockResolvedValue(fakeClient as never);
+
+  return querySpy;
 }
 
-/**
- * Builds a Fastify instance with apiV1Plugin registered, ready for app.inject().
- * No listening, no real network.
- */
 export async function buildApiApp() {
   const Fastify = (await import('fastify')).default;
   const { apiV1Plugin } = await import('../src/api-v1.js');
+  const { registerErrorHandler } = await import('../src/error-handler.js');
 
   const app = Fastify({ logger: false });
+  registerErrorHandler(app);
+
   const mockMaps = {
     geocode: vi.fn().mockRejectedValue(new Error('Google Maps provider is not configured.')),
     route: vi.fn().mockRejectedValue(new Error('Google Maps provider is not configured.')),

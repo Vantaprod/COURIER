@@ -1,4 +1,7 @@
-const MAPS_TIMEOUT_MS = Number(process.env.MAPS_TIMEOUT_MS) || 5_000;
+function getTimeoutMs(): number {
+  const env = Number(process.env.MAPS_TIMEOUT_MS);
+  return Number.isFinite(env) && env > 0 ? env : 5_000;
+}
 
 export interface Coordinates {
   latitude: number;
@@ -28,7 +31,7 @@ function isTimeoutError(error: unknown): boolean {
 
 async function fetchWithTimeout(url: string | URL, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(MAPS_TIMEOUT_MS) });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(getTimeoutMs()) });
   } catch (error) {
     if (isTimeoutError(error)) {
       throw new Error('Google Maps provider timed out.');

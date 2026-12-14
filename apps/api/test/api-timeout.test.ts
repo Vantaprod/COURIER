@@ -9,9 +9,11 @@ import {
 } from './mock-pool.js';
 
 describe('Provider timeout', () => {
-  it('geocode times out at 5s and throws the expected error', async () => {
-    vi.useFakeTimers();
-    const origFetch = globalThis.fetch;
+  let origFetch: typeof fetch;
+
+  beforeEach(() => {
+    origFetch = globalThis.fetch;
+    vi.stubEnv('MAPS_TIMEOUT_MS', '200');
     (globalThis as { fetch: typeof fetch }).fetch = ((_url: unknown, init?: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => {
@@ -21,43 +23,26 @@ describe('Provider timeout', () => {
         });
       })
     ) as typeof fetch;
-
-    try {
-      const provider = new GoogleMapsProvider('fake-key');
-      const promise = provider.geocode('123 Test St');
-      await vi.advanceTimersByTimeAsync(5000);
-      await expect(promise).rejects.toThrow('Google Maps provider timed out.');
-    } finally {
-      (globalThis as { fetch: typeof fetch }).fetch = origFetch;
-      vi.useRealTimers();
-    }
   });
 
-  it('route times out at 5s and throws the expected error', async () => {
-    vi.useFakeTimers();
-    const origFetch = globalThis.fetch;
-    (globalThis as { fetch: typeof fetch }).fetch = ((_url: unknown, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          const err = new Error('The operation was aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
-      })
-    ) as typeof fetch;
+  afterEach(() => {
+    (globalThis as { fetch: typeof fetch }).fetch = origFetch;
+    vi.unstubAllEnvs();
+  });
 
-    try {
-      const provider = new GoogleMapsProvider('fake-key');
-      const promise = provider.route(
+  it('geocode times out and throws the expected error', async () => {
+    const provider = new GoogleMapsProvider('fake-key');
+    await expect(provider.geocode('123 Test St')).rejects.toThrow('Google Maps provider timed out.');
+  });
+
+  it('route times out and throws the expected error', async () => {
+    const provider = new GoogleMapsProvider('fake-key');
+    await expect(
+      provider.route(
         { latitude: 37.422, longitude: -122.084 },
         { latitude: 37.331, longitude: -122.03 },
-      );
-      await vi.advanceTimersByTimeAsync(5000);
-      await expect(promise).rejects.toThrow('Google Maps provider timed out.');
-    } finally {
-      (globalThis as { fetch: typeof fetch }).fetch = origFetch;
-      vi.useRealTimers();
-    }
+      ),
+    ).rejects.toThrow('Google Maps provider timed out.');
   });
 });
 
