@@ -51,8 +51,23 @@ export interface WebhookDelivery {
 
 export type WebhookDeliveryStore = Map<string, WebhookDelivery>;
 
+export interface ApiKeyRecord {
+  id: string;
+  partnerId: string;
+  name: string;
+  prefix: string;
+  hash: string;
+  environment: 'test' | 'live';
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+}
+
+export type ApiKeyStore = Map<string, ApiKeyRecord>;
+
 export interface MockPoolResponses {
-  keyLookup?: { partner: Partner } | null;
+  keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null } | null;
   shipmentRows?: Array<Record<string, unknown>>;
   deliveryRows?: Array<Record<string, unknown>>;
   eventRows?: Array<Record<string, unknown>>;
@@ -83,6 +98,12 @@ export function installPoolMock(
     }
     if (sql.includes('FROM partner_api_keys') && sql.includes('WHERE key_prefix')) {
       if (!responses.keyLookup) return { rows: [], rowCount: 0 };
+      if (responses.keyLookup.expiresAt && new Date(responses.keyLookup.expiresAt) <= new Date()) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (responses.keyLookup.revokedAt) {
+        return { rows: [], rowCount: 0 };
+      }
       return {
         rows: [{
           id: TEST_KEY_ID,
@@ -92,6 +113,55 @@ export function installPoolMock(
         rowCount: 1,
       };
     }
+    if (sql.includes('INSERT INTO partner_api_keys')) {
+      const partnerId = params?.[0] as string;
+      const name = params?.[1] as string;
+      const prefix = params?.[2] as string;
+      const hash = params?.[3] as string;
+      const environment = params?.[4] as 'test' | 'live';
+      const expiresAt = (params?.[5] ?? null) as Date | null;
+      const id = randomUUID();
+      const createdAt = new Date();
+      apiKeyStore.set(id, {
+        id, partnerId, name, prefix, hash, environment,
+        createdAt, lastUsedAt: null, expiresAt, revokedAt: null,
+      });
+      return { rows: [{ id, created_at: createdAt }], rowCount: 1 };
+    }
+
+    if (sql.includes('UPDATE partner_api_keys') && sql.includes('revoked_at = now()')) {
+      const id = params?.[0] as string;
+      const rec = apiKeyStore.get(id);
+      if (!rec) return { rows: [], rowCount: 0 };
+      if (sql.includes('partner_id = $2')) {
+        const partnerId = params?.[1] as string;
+        if (rec.partnerId !== partnerId) return { rows: [], rowCount: 0 };
+      }
+      if (rec.revokedAt !== null) return { rows: [], rowCount: 0 };
+      rec.revokedAt = new Date();
+      return sql.includes('RETURNING id')
+        ? { rows: [{ id }], rowCount: 1 }
+        : { rows: [], rowCount: 1 };
+    }
+
+    if (sql.includes('FROM partner_api_keys') && sql.includes('ORDER BY created_at DESC')) {
+      const partnerId = params?.[0] as string;
+      const rows = Array.from(apiKeyStore.values())
+        .filter((k) => k.partnerId === partnerId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((k) => ({
+          id: k.id,
+          name: k.name,
+          prefix: k.prefix,
+          environment: k.environment,
+          createdAt: k.createdAt,
+          lastUsedAt: k.lastUsedAt,
+          expiresAt: k.expiresAt,
+          revokedAt: k.revokedAt,
+        }));
+      return { rows, rowCount: rows.length };
+    }
+
     if (sql.includes('UPDATE partner_api_keys') && sql.includes('last_used_at')) {
       return { rows: [], rowCount: 1 };
     }

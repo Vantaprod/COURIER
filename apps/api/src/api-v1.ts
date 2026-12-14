@@ -179,6 +179,99 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
 
   app.get('/partners/me', async (request) => ({ partner: request.partner }));
 
+  // ---------- API key management ----------
+  const createKeyBodySchema = z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    environment: z.enum(['test', 'live']).optional(),
+    expiresAt: z.string().datetime({ offset: true }).optional(),
+    revokeCurrent: z.boolean().optional(),
+  });
+
+  app.post('/keys', async (request, reply) => {
+    const partner = request.partner!;
+    const body = createKeyBodySchema.safeParse(request.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Key creation data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+
+    const environment = body.data.environment ?? (partner.status === 'PRODUCTION' ? 'live' : 'test');
+    const name = body.data.name ?? `Rotated key ${new Date().toISOString()}`;
+    const expiresAt = body.data.expiresAt ? new Date(body.data.expiresAt) : null;
+
+    const { fullKey, prefix, hash } = generateApiKey(environment);
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ id: string; created_at: Date }>(
+        `INSERT INTO partner_api_keys (partner_id, name, key_prefix, key_hash, environment, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
+        [partner.id, name, prefix, hash, environment, expiresAt],
+      );
+      const created = result.rows[0]!;
+
+      if (body.data.revokeCurrent && request.partnerKeyId) {
+        await client.query(
+          `UPDATE partner_api_keys SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`,
+          [request.partnerKeyId],
+        );
+      }
+
+      await client.query('COMMIT');
+
+      return reply.code(201).send({
+        id: created.id,
+        name,
+        key: fullKey,
+        prefix,
+        environment,
+        expiresAt,
+        createdAt: created.created_at,
+        note: 'Save this key now. It cannot be retrieved again.',
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Key creation failed.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  app.get('/keys', async (request) => {
+    const partner = request.partner!;
+    const result = await pool.query(
+      `SELECT id, name, key_prefix AS prefix, environment,
+              created_at AS "createdAt", last_used_at AS "lastUsedAt",
+              expires_at AS "expiresAt", revoked_at AS "revokedAt"
+       FROM partner_api_keys
+       WHERE partner_id = $1
+       ORDER BY created_at DESC`,
+      [partner.id],
+    );
+    return { keys: result.rows };
+  });
+
+  app.delete<{ Params: { id: string } }>('/keys/:id', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const result = await pool.query(
+      `UPDATE partner_api_keys
+       SET revoked_at = now()
+       WHERE id = $1 AND partner_id = $2 AND revoked_at IS NULL
+       RETURNING id`,
+      [id, partner.id],
+    );
+    if (result.rowCount === 0) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'API key not found or already revoked.' });
+    }
+    return reply.code(204).send();
+  });
+
   app.get('/shipments', async (request, reply) => {
     const partner = request.partner!;
     const parsed = listShipmentsQuery.safeParse(request.query);
