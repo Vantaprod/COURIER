@@ -26,6 +26,10 @@ jobs:
         working-directory: apps/api
         run: npm ci
 
+      - name: Typecheck API
+        working-directory: apps/api
+        run: npm run typecheck
+
       - name: Run API tests
         working-directory: apps/api
         run: npm test
