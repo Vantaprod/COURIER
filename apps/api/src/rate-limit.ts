@@ -7,8 +7,15 @@ interface Bucket {
 }
 
 const WINDOW_MS = 60_000;
-const SANDBOX_LIMIT = 60;
-const PRODUCTION_LIMIT = 600;
+function getSandboxLimit(): number {
+  const env = Number(process.env.SANDBOX_RATE_LIMIT);
+  return Number.isFinite(env) && env > 0 ? env : 60;
+}
+
+function getProductionLimit(): number {
+  const env = Number(process.env.PRODUCTION_RATE_LIMIT);
+  return Number.isFinite(env) && env > 0 ? env : 600;
+}
 
 const buckets = new Map<string, Bucket>();
 
@@ -26,7 +33,7 @@ export function registerPartnerRateLimit(app: FastifyInstance): void {
     const partner = (request as FastifyRequest & { partner?: Partner | null }).partner;
     if (!partner) return; // auth will have rejected already
 
-    const limit = partner.status === 'PRODUCTION' ? PRODUCTION_LIMIT : SANDBOX_LIMIT;
+    const limit = partner.status === 'PRODUCTION' ? getProductionLimit() : getSandboxLimit();
     const now = Date.now();
 
     let bucket = buckets.get(partner.id);

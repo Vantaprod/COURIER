@@ -5,3 +5,10 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_jwt_secret_at_least_32_
 process.env.PORT = process.env.PORT || '4000';
 process.env.CORS_ORIGINS = process.env.CORS_ORIGINS || 'http://localhost:3000';
 process.env.NODE_ENV = 'test';
+import { beforeEach } from 'vitest';
+import { resetRateLimitBuckets } from '../src/rate-limit.js';
+
+// Reset rate-limit state before every test so counts don't accumulate across tests.
+beforeEach(() => {
+  resetRateLimitBuckets();
+});
