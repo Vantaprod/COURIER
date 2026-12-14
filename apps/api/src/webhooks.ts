@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool } from './db.js';
 import type { DeliveryState } from './domain/delivery-state.js';
 
@@ -88,4 +88,47 @@ export async function emitWebhookEvent(ctx: EmitContext): Promise<void> {
   } catch (error) {
     console.error('webhook emit failed', { ctx, error });
   }
+}
+// ---------- Signature verification (partner-facing helper) ----------
+
+/**
+ * Verifies a webhook signature produced by the worker.
+ * Header format: "t=<unixSeconds>,v1=<hexHmacSha256>"
+ * Signing formula: hmac_sha256(secret, `${t}.${rawBody}`)
+ *
+ * Includes a replay window (default 300s). Rejects timestamps outside it.
+ * Uses timingSafeEqual for the digest comparison.
+ */
+export function verifyWebhookSignature(
+  payload: string | Buffer,
+  signatureHeader: string,
+  secret: string,
+  toleranceSeconds = 300,
+): boolean {
+  if (!signatureHeader) return false;
+  let timestamp: number | null = null;
+  let signature: string | null = null;
+  for (const part of signatureHeader.split(',')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k === 't') timestamp = Number(v);
+    if (k === 'v1') signature = v;
+  }
+  if (timestamp === null || signature === null) return false;
+  if (!Number.isFinite(timestamp)) return false;
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - timestamp) > toleranceSeconds) return false;
+
+  const body = typeof payload === 'string' ? payload : payload.toString('utf8');
+  const expected = createHmac('sha256', secret)
+    .update(`${timestamp}.${body}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expected, 'hex');
+  const suppliedBuf = Buffer.from(signature, 'hex');
+  if (expectedBuf.length !== suppliedBuf.length) return false;
+  return timingSafeEqual(expectedBuf, suppliedBuf);
 }

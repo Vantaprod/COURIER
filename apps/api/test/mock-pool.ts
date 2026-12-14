@@ -258,6 +258,49 @@ export function installPoolMock(
       return { rows: [], rowCount: 1 };
     }
 
+    if (sql.includes('FROM webhook_deliveries') && sql.includes('JOIN webhook_subscriptions')) {
+      // Worker due-deliveries query
+      const now = new Date();
+      const rows = Array.from(webhookDeliveryStore.values())
+        .filter((d) => d.completedAt === null)
+        .filter((d) => d.nextRetryAt !== null && d.nextRetryAt <= now)
+        .map((d) => {
+          const sub = webhookStore.get(d.subscriptionId);
+          return {
+            id: d.id,
+            subscriptionId: d.subscriptionId,
+            eventId: d.eventId,
+            payload: d.payload,
+            attemptCount: d.attemptCount,
+            url: sub?.url ?? '',
+            secret: sub?.secret ?? '',
+          };
+        })
+        .slice(0, 50);
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.includes('UPDATE webhook_deliveries')) {
+      const id = params?.[params.length - 1] as string;
+      for (const [, d] of webhookDeliveryStore) {
+        if (d.id === id) {
+          d.statusCode = params?.[0] as number | null;
+          d.attemptCount = params?.[1] as number;
+          if (String(sql).includes('completed_at = now()')) {
+            d.completedAt = new Date();
+          }
+          if (String(sql).includes('next_retry_at = NULL')) {
+            d.nextRetryAt = null;
+          } else if (String(sql).includes('next_retry_at = now() +')) {
+            const secs = Number(params?.[2]);
+            if (Number.isFinite(secs)) d.nextRetryAt = new Date(Date.now() + secs * 1000);
+          }
+          break;
+        }
+      }
+      return { rows: [], rowCount: 1 };
+    }
+
     if (sql.includes('FROM webhook_deliveries')) {
       const subscriptionId = params?.[0] as string;
       const rows = Array.from(webhookDeliveryStore.values())

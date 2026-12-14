@@ -24,6 +24,7 @@ import { GoogleMapsProvider, type RouteEstimate } from './maps/provider.js';
 import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
 import { apiV1Plugin } from './api-v1.js';
 import { registerErrorHandler } from './error-handler.js';
+import { processWebhookDeliveries } from './webhook-worker.js';
 
 type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
 
@@ -1780,6 +1781,16 @@ export async function buildServer() {
     await pool.end();
   });
 
+    const webhookWorker = setInterval(
+    () => {
+      processWebhookDeliveries().catch((error: unknown) =>
+        app.log.error(error, 'Webhook worker tick failed'),
+      );
+    },
+    5_000,
+  );
+  webhookWorker.unref();
+  app.addHook('onClose', async () => clearInterval(webhookWorker));
   const retentionTimer = setInterval(
     () => {
       pool
