@@ -23,6 +23,7 @@ import {
 import { GoogleMapsProvider, type RouteEstimate } from './maps/provider.js';
 import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
 import { apiV1Plugin } from './api-v1.js';
+import { registerErrorHandler } from './error-handler.js';
 
 type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
 
@@ -250,13 +251,7 @@ export async function buildServer() {
     return { token, refreshToken, user };
   }
 
-  app.setErrorHandler((error, request, reply) => {
-    request.log.error(error);
-    reply.code(500).send({
-      error: 'INTERNAL_ERROR',
-      message: 'The request could not be completed.',
-    });
-  });
+  registerErrorHandler(app);
 
   app.get('/health', async () => {
     await pool.query('SELECT 1');
