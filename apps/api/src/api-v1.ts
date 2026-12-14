@@ -13,6 +13,7 @@ import { validateLocationEvent } from './domain/location-validation.js';
 import { registerIdempotencyHooks } from './idempotency.js';
 import { registerPartnerRateLimit } from './rate-limit.js';
 import { registerUsageLogger } from './usage-logger.js';
+import { emitWebhookEvent, eventTypeForState, WEBHOOK_EVENTS } from './webhooks.js';
 
 export interface Partner {
   id: string;
@@ -124,18 +125,6 @@ const eventSchema = z.object({
   details: z.record(z.string(), z.unknown()).optional(),
 });
 
-const WEBHOOK_EVENTS = [
-  'shipment.created',
-  'shipment.confirmed',
-  'shipment.assigned',
-  'shipment.picked_up',
-  'shipment.in_transit',
-  'shipment.delivered',
-  'shipment.failed',
-  'shipment.cancelled',
-  'shipment.returned',
-  'shipment.location_updated',
-] as const;
 
 const webhookCreateSchema = z.object({
   url: z.string().url().max(2000).refine(
@@ -405,6 +394,16 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       );
       await client.query('COMMIT');
 
+      await emitWebhookEvent({
+        deliveryId,
+        eventType: 'shipment.created',
+        data: {
+          state: 'CREATED',
+          shipmentId: shipment.rows[0]!.id,
+          externalOrderReference: body.data.externalOrderReference ?? null,
+        },
+      });
+
       return reply.code(201).send({
         deliveryId,
         shipmentId: shipment.rows[0]!.id,
@@ -512,6 +511,16 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
         ],
       );
       await client.query('COMMIT');
+
+      await emitWebhookEvent({
+        deliveryId: row.deliveryId,
+        eventType: 'shipment.cancelled',
+        data: {
+          state: 'CANCELLED',
+          previousState: row.state,
+          reason: reason ?? null,
+        },
+      });
 
       return {
         deliveryId: row.deliveryId,
@@ -702,6 +711,19 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
 
       await client.query('COMMIT');
 
+      const mappedEventType = eventTypeForState(nextState);
+      if (mappedEventType) {
+        await emitWebhookEvent({
+          deliveryId: row.deliveryId,
+          eventType: mappedEventType,
+          data: {
+            state: nextState,
+            previousState: currentState,
+            ...(details ?? {}),
+          },
+        });
+      }
+
       return {
         deliveryId: row.deliveryId,
         state: nextState,
@@ -848,6 +870,17 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       );
 
       await client.query('COMMIT');
+
+      await emitWebhookEvent({
+        deliveryId: row.deliveryId,
+        eventType: 'shipment.delivered',
+        data: {
+          state: 'DELIVERED',
+          previousState: row.state,
+          confirmationMethod,
+          proofId: proof.rows[0]!.id,
+        },
+      });
 
       return reply.code(201).send({
         proofId: proof.rows[0]!.id,

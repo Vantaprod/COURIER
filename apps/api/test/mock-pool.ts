@@ -37,16 +37,32 @@ export interface WebhookSubscription {
 
 export type WebhookStore = Map<string, WebhookSubscription>;
 
+export interface WebhookDelivery {
+  id: string;
+  subscriptionId: string;
+  eventId: string;
+  payload: unknown;
+  statusCode: number | null;
+  attemptCount: number;
+  nextRetryAt: Date | null;
+  createdAt: Date;
+  completedAt: Date | null;
+}
+
+export type WebhookDeliveryStore = Map<string, WebhookDelivery>;
+
 export interface MockPoolResponses {
   keyLookup?: { partner: Partner } | null;
   shipmentRows?: Array<Record<string, unknown>>;
   deliveryRows?: Array<Record<string, unknown>>;
   eventRows?: Array<Record<string, unknown>>;
+  deliveryPartnerRows?: Array<{ partnerId: string | null; trackingCode: string }>;
 }
 
 export interface InstallOptions {
   idempotencyStore?: IdempotencyStore;
   webhookStore?: WebhookStore;
+  webhookDeliveryStore?: WebhookDeliveryStore;
 }
 
 export function installPoolMock(
@@ -57,7 +73,9 @@ export function installPoolMock(
   const deliveryRows = responses.deliveryRows ?? [];
   const eventRows = responses.eventRows ?? [];
   const store: IdempotencyStore = options?.idempotencyStore ?? new Map();
+  const deliveryPartnerRows = responses.deliveryPartnerRows ?? [];
   const webhookStore: WebhookStore = options?.webhookStore ?? new Map();
+  const webhookDeliveryStore: WebhookDeliveryStore = options?.webhookDeliveryStore ?? new Map();
 
   const respond = (sql: string, params?: unknown[]) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
@@ -144,7 +162,7 @@ export function installPoolMock(
     if (sql.includes('FROM shipments s') && sql.includes('JOIN deliveries d')) {
       return { rows: shipmentRows, rowCount: shipmentRows.length };
     }
-    if (sql.includes('FROM deliveries d') && sql.includes('JOIN shipments s')) {
+    if (sql.includes('FROM deliveries d') && sql.includes('JOIN shipments s') && !sql.includes('"partnerId"')) {
       return { rows: deliveryRows, rowCount: deliveryRows.length };
     }
 
@@ -189,7 +207,7 @@ export function installPoolMock(
       return { rows: found ? [{ '?column?': 1 }] : [], rowCount: found ? 1 : 0 };
     }
 
-    if (sql.includes('FROM webhook_subscriptions') && sql.includes('WHERE partner_id')) {
+    if (sql.includes('FROM webhook_subscriptions') && sql.includes('WHERE partner_id') && !sql.includes('ANY(events)')) {
       const partnerId = params?.[0] as string;
       const rows = Array.from(webhookStore.values())
         .filter((s) => s.partnerId === partnerId)
@@ -204,8 +222,58 @@ export function installPoolMock(
       return { rows, rowCount: rows.length };
     }
 
+    if (sql.includes('"partnerId"') && sql.includes('"trackingCode"')) {
+      return { rows: deliveryPartnerRows, rowCount: deliveryPartnerRows.length };
+    }
+
+    if (sql.includes('FROM webhook_subscriptions') && sql.includes('ANY(events)')) {
+      const partnerId = params?.[0] as string;
+      const eventType = params?.[1] as string;
+      const rows = Array.from(webhookStore.values())
+        .filter((s) => s.partnerId === partnerId && s.active && s.events.includes(eventType))
+        .map((s) => ({ id: s.id }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.includes('INSERT INTO webhook_deliveries')) {
+      const subscriptionId = params?.[0] as string;
+      const eventId = params?.[1] as string;
+      const payloadRaw = params?.[2] as string;
+      let payload: unknown = payloadRaw;
+      try { payload = JSON.parse(payloadRaw); } catch { /* keep raw */ }
+      const key = `${subscriptionId}:${eventId}`;
+      if (!webhookDeliveryStore.has(key)) {
+        webhookDeliveryStore.set(key, {
+          id: randomUUID(),
+          subscriptionId,
+          eventId,
+          payload,
+          statusCode: null,
+          attemptCount: 0,
+          nextRetryAt: new Date(),
+          createdAt: new Date(),
+          completedAt: null,
+        });
+      }
+      return { rows: [], rowCount: 1 };
+    }
+
     if (sql.includes('FROM webhook_deliveries')) {
-      return { rows: [], rowCount: 0 };
+      const subscriptionId = params?.[0] as string;
+      const rows = Array.from(webhookDeliveryStore.values())
+        .filter((d) => d.subscriptionId === subscriptionId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, 100)
+        .map((d) => ({
+          id: d.id,
+          eventId: d.eventId,
+          statusCode: d.statusCode,
+          attemptCount: d.attemptCount,
+          nextRetryAt: d.nextRetryAt,
+          createdAt: d.createdAt,
+          completedAt: d.completedAt,
+        }));
+      return { rows, rowCount: rows.length };
     }
     return { rows: [], rowCount: 0 };
   };
