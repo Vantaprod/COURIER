@@ -11,6 +11,7 @@ import {
 } from './domain/delivery-state.js';
 import { validateLocationEvent } from './domain/location-validation.js';
 import { registerIdempotencyHooks } from './idempotency.js';
+import { registerPartnerRateLimit } from './rate-limit.js';
 
 export interface Partner {
   id: string;
@@ -155,6 +156,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   });
 
   // Idempotency hooks — registered INSIDE this plugin scope so they apply to all routes below
+  registerPartnerRateLimit(app);
   registerIdempotencyHooks(app);
 
   app.get('/health', async (request) => ({
