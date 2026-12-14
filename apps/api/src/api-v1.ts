@@ -25,6 +25,7 @@ export interface Partner {
 declare module 'fastify' {
   interface FastifyRequest {
     partner: Partner | null;
+    partnerKeyId: string | null;
   }
 }
 
@@ -55,12 +56,13 @@ function extractApiKey(request: FastifyRequest): string | null {
   return null;
 }
 
-async function verifyApiKey(key: string): Promise<Partner | null> {
+async function verifyApiKey(key: string): Promise<{ partner: Partner; keyId: string } | null> {
   if (!key || key.length < 8) return null;
   const prefix = key.slice(0, KEY_PREFIX_LENGTH);
   const result = await pool.query<{ id: string; partner_id: string; key_hash: string }>(
     `SELECT id, partner_id, key_hash FROM partner_api_keys
-     WHERE key_prefix = $1 AND revoked_at IS NULL`,
+     WHERE key_prefix = $1 AND revoked_at IS NULL
+       AND (expires_at IS NULL OR expires_at > now())`,
     [prefix],
   );
   const suppliedHash = Buffer.from(hashApiKey(key), 'hex');
@@ -74,7 +76,7 @@ async function verifyApiKey(key: string): Promise<Partner | null> {
       );
       const found = partner.rows[0];
       if (!found || found.status === 'SUSPENDED') return null;
-      return found;
+      return { partner: found, keyId: row.id };
     }
   }
   return null;
@@ -145,6 +147,7 @@ const proofSchema = z.object({
 
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   app.decorateRequest('partner', null);
+  app.decorateRequest('partnerKeyId', null);
 
   app.addHook('onRequest', async (request, reply) => {
     const key = extractApiKey(request);
@@ -155,15 +158,16 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       });
       return;
     }
-    const partner = await verifyApiKey(key);
-    if (!partner) {
+    const verified = await verifyApiKey(key);
+    if (!verified) {
       reply.code(401).send({
         error: 'INVALID_API_KEY',
         message: 'API key is invalid, revoked, or partner is suspended.',
       });
       return;
     }
-    request.partner = partner;
+    request.partner = verified.partner;
+    request.partnerKeyId = verified.keyId;
   });
 
   // Idempotency hooks — registered INSIDE this plugin scope so they apply to all routes below

@@ -78,6 +78,7 @@ export interface InstallOptions {
   idempotencyStore?: IdempotencyStore;
   webhookStore?: WebhookStore;
   webhookDeliveryStore?: WebhookDeliveryStore;
+  apiKeyStore?: ApiKeyStore;
 }
 
 export function installPoolMock(
@@ -91,6 +92,21 @@ export function installPoolMock(
   const deliveryPartnerRows = responses.deliveryPartnerRows ?? [];
   const webhookStore: WebhookStore = options?.webhookStore ?? new Map();
   const webhookDeliveryStore: WebhookDeliveryStore = options?.webhookDeliveryStore ?? new Map();
+  const apiKeyStore: ApiKeyStore = options?.apiKeyStore ?? new Map();
+  if (responses.keyLookup) {
+    apiKeyStore.set(TEST_KEY_ID, {
+      id: TEST_KEY_ID,
+      partnerId: responses.keyLookup.partner.id,
+      name: 'Test key',
+      prefix: TEST_API_KEY_PREFIX,
+      hash: TEST_API_KEY_HASH,
+      environment: 'test',
+      createdAt: new Date(),
+      lastUsedAt: null,
+      expiresAt: responses.keyLookup.expiresAt ?? null,
+      revokedAt: responses.keyLookup.revokedAt ?? null,
+    });
+  }
 
   const respond = (sql: string, params?: unknown[]) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
