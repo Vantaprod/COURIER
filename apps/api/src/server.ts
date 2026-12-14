@@ -167,6 +167,12 @@ function parseBody<T extends z.ZodType>(
 }
 
 function routeError(reply: FastifyReply, error: unknown) {
+  if (error instanceof Error && error.message === 'Google Maps provider timed out.') {
+    return reply.code(503).send({
+      error: 'MAPS_PROVIDER_TIMEOUT',
+      message: 'The maps provider did not respond in time. Please retry.',
+    });
+  }
   if (error instanceof Error && error.message === 'Google Maps provider is not configured.') {
     return reply.code(503).send({
       error: 'MAPS_PROVIDER_NOT_CONFIGURED',

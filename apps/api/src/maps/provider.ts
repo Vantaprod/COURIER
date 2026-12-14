@@ -1,3 +1,5 @@
+const MAPS_TIMEOUT_MS = Number(process.env.MAPS_TIMEOUT_MS) || 5_000;
+
 export interface Coordinates {
   latitude: number;
   longitude: number;
@@ -19,6 +21,22 @@ export interface MapsProvider {
   route(origin: Coordinates, destination: Coordinates): Promise<RouteEstimate>;
 }
 
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
+
+async function fetchWithTimeout(url: string | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(MAPS_TIMEOUT_MS) });
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new Error('Google Maps provider timed out.');
+    }
+    throw error;
+  }
+}
+
 export class GoogleMapsProvider implements MapsProvider {
   constructor(private readonly apiKey?: string) {}
 
@@ -27,7 +45,7 @@ export class GoogleMapsProvider implements MapsProvider {
     const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
     url.searchParams.set('address', address);
     url.searchParams.set('key', key);
-    const response = await fetch(url);
+    const response = await fetchWithTimeout(url);
     if (!response.ok) throw new Error(`Google geocoding request failed: ${response.status}`);
     const payload = (await response.json()) as {
       status: string;
@@ -51,7 +69,7 @@ export class GoogleMapsProvider implements MapsProvider {
 
   async route(origin: Coordinates, destination: Coordinates): Promise<RouteEstimate> {
     const key = this.requireKey();
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       'https://routes.googleapis.com/directions/v2:computeRoutes',
       {
         method: 'POST',

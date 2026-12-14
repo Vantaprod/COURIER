@@ -327,6 +327,12 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
         opts.maps.geocode(body.data.destinationAddress),
       ]);
     } catch (error) {
+      if (error instanceof Error && error.message === 'Google Maps provider timed out.') {
+        return reply.code(503).send({
+          error: 'MAPS_PROVIDER_TIMEOUT',
+          message: 'The maps provider did not respond in time. Please retry.',
+        });
+      }
       if (error instanceof Error && error.message === 'Google Maps provider is not configured.') {
         return reply.code(503).send({
           error: 'MAPS_PROVIDER_NOT_CONFIGURED',
