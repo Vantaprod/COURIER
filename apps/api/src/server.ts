@@ -25,6 +25,7 @@ import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
 import { apiV1Plugin } from './api-v1.js';
 import { registerErrorHandler } from './error-handler.js';
 import { processWebhookDeliveries } from './webhook-worker.js';
+import { registerHealthRoutes } from './health.js';
 
 type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
 
@@ -259,6 +260,7 @@ export async function buildServer() {
   }
 
   registerErrorHandler(app);
+  registerHealthRoutes(app);
 
   app.get('/health', async () => {
     await pool.query('SELECT 1');
@@ -1781,14 +1783,18 @@ export async function buildServer() {
     await pool.end();
   });
 
-    const webhookWorker = setInterval(
-    () => {
-      processWebhookDeliveries().catch((error: unknown) =>
-        app.log.error(error, 'Webhook worker tick failed'),
-      );
-    },
-    5_000,
-  );
+    let webhookTickInFlight = false;
+  const webhookWorker = setInterval(async () => {
+    if (webhookTickInFlight) return;
+    webhookTickInFlight = true;
+    try {
+      await processWebhookDeliveries();
+    } catch (error) {
+      app.log.error(error, 'Webhook worker tick failed');
+    } finally {
+      webhookTickInFlight = false;
+    }
+  }, 5_000);
   webhookWorker.unref();
   app.addHook('onClose', async () => clearInterval(webhookWorker));
   const retentionTimer = setInterval(
@@ -1805,7 +1811,15 @@ export async function buildServer() {
   retentionTimer.unref();
   app.addHook('onClose', async () => clearInterval(retentionTimer));
 
-  return app;
+  return {
+    app,
+    waitForWorkerDrain: async () => {
+      const deadline = Date.now() + 10_000;
+      while (webhookTickInFlight && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    },
+  };
 }
 
 async function publicRider(riderId: string) {
@@ -1940,10 +1954,25 @@ async function transitionDelivery(
 }
 
 async function start() {
-  const app = await buildServer();
+  const { app, waitForWorkerDrain } = await buildServer();
   await app.register(apiV1Plugin, { prefix: '/api/v1', maps });
   await pool.query('SELECT 1');
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
+  const shutdown = async (signal: string) => {
+    app.log.info({ signal }, 'Shutdown signal received, starting graceful shutdown');
+    try {
+      await waitForWorkerDrain();
+      await app.close();
+      app.log.info('Graceful shutdown complete');
+      process.exit(0);
+    } catch (error) {
+      app.log.error({ error }, 'Error during graceful shutdown');
+      process.exit(1);
+    }
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 }
 
 start().catch((error: unknown) => {
