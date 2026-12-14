@@ -10,6 +10,7 @@ import {
   type DeliveryState,
 } from './domain/delivery-state.js';
 import { validateLocationEvent } from './domain/location-validation.js';
+import { registerIdempotencyHooks } from './idempotency.js';
 
 export interface Partner {
   id: string;
@@ -153,6 +154,9 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     request.partner = partner;
   });
 
+  // Idempotency hooks — registered INSIDE this plugin scope so they apply to all routes below
+  registerIdempotencyHooks(app);
+
   app.get('/health', async (request) => ({
     ok: true,
     partner: request.partner,
@@ -186,7 +190,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
        WHERE ${where.join(' AND ')}`,
       params,
     );
-    const total = Number(countRes.rows[0].count);
+    const total = Number(countRes.rows[0]!.count);
 
     params.push(limit, offset);
     const listRes = await pool.query(
@@ -361,7 +365,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       );
       await client.query(
         `INSERT INTO deliveries (id, shipment_id, state) VALUES ($1, $2, 'CREATED')`,
-        [deliveryId, shipment.rows[0].id],
+        [deliveryId, shipment.rows[0]!.id],
       );
       await client.query(
         `INSERT INTO delivery_events (delivery_id, event_type, to_state, details)
@@ -372,7 +376,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
 
       return reply.code(201).send({
         deliveryId,
-        shipmentId: shipment.rows[0].id,
+        shipmentId: shipment.rows[0]!.id,
         trackingCode,
         state: 'CREATED',
         pickup: { address: pickup.formattedAddress, latitude: pickup.latitude, longitude: pickup.longitude },
@@ -807,7 +811,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
             source: 'partner_api',
             partnerId: partner.id,
             confirmationMethod,
-            proofId: proof.rows[0].id,
+            proofId: proof.rows[0]!.id,
           }),
         ],
       );
@@ -815,11 +819,11 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       await client.query('COMMIT');
 
       return reply.code(201).send({
-        proofId: proof.rows[0].id,
+        proofId: proof.rows[0]!.id,
         deliveryId: row.deliveryId,
         state: 'DELIVERED',
         confirmationMethod,
-        recordedAt: proof.rows[0].recorded_at,
+        recordedAt: proof.rows[0]!.recorded_at,
       });
     } catch (error) {
       await client.query('ROLLBACK');

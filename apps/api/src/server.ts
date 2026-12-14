@@ -23,7 +23,6 @@ import {
 import { GoogleMapsProvider, type RouteEstimate } from './maps/provider.js';
 import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
 import { apiV1Plugin } from './api-v1.js';
-import { apiV1Plugin } from './api-v1.js';
 
 type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
 
