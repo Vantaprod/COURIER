@@ -337,9 +337,11 @@ export async function buildApiApp() {
   const Fastify = (await import('fastify')).default;
   const { apiV1Plugin } = await import('../src/api-v1.js');
   const { registerErrorHandler } = await import('../src/error-handler.js');
+  const { registerHealthRoutes } = await import('../src/health.js');
 
   const app = Fastify({ logger: false });
   registerErrorHandler(app);
+  registerHealthRoutes(app);
 
   const mockMaps = {
     geocode: vi.fn().mockRejectedValue(new Error('Google Maps provider is not configured.')),
