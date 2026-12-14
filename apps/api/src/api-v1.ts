@@ -615,7 +615,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       await client.query(
         `UPDATE deliveries
          SET state = $1, updated_at = now(),
-             current_rider_id = CASE WHEN $1 IN ('DELIVERED', 'CANCELLED', 'RETURNED') THEN NULL ELSE current_rider_id END
+             current_rider_id = CASE WHEN $1 IN ('DELIVERED'::delivery_state, 'CANCELLED'::delivery_state, 'RETURNED'::delivery_state) THEN NULL ELSE current_rider_id END
          WHERE id = $2`,
         [nextState, row.deliveryId],
       );
@@ -642,7 +642,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       await client.query(
         `INSERT INTO delivery_events
            (delivery_id, event_type, from_state, to_state, details)
-         VALUES ($1, 'PARTNER_STATE_UPDATE', $2, $3, $4::jsonb)`,
+         VALUES ($1, 'PARTNER_STATE_UPDATE', $2::delivery_state, $3::delivery_state, $4::jsonb)`,
         [
           row.deliveryId,
           currentState,
