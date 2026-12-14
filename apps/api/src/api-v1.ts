@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
+import { hash as bcryptHash } from 'bcryptjs';
 import { z } from 'zod';
 import { pool } from './db.js';
 import type { MapsProvider } from './maps/provider.js';
@@ -118,6 +119,15 @@ const eventSchema = z.object({
     'RETURN_IN_TRANSIT', 'RETURNED', 'DELIVERY_DISPUTED'
   ]),
   details: z.record(z.string(), z.unknown()).optional(),
+});
+
+const proofSchema = z.object({
+  recipientName: z.string().trim().min(1).max(200),
+  recipientPin: z.string().trim().min(3).max(10).optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  notes: z.string().trim().max(1000).optional(),
+  photoUrl: z.string().url().max(2000).optional(),
 });
 
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
@@ -455,7 +465,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       await client.query(
         `INSERT INTO delivery_events
            (delivery_id, event_type, from_state, to_state, details)
-         VALUES ($1, 'SHIPMENT_CANCELLED', $2, 'CANCELLED', $3::jsonb)`,
+         VALUES ($1, 'SHIPMENT_CANCELLED', $2::delivery_state, 'CANCELLED'::delivery_state, $3::jsonb)`,
         [
           row.deliveryId,
           row.state,
@@ -670,5 +680,178 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     } finally {
       client.release();
     }
+  });
+
+  // ---------- Submit Proof of Delivery ----------
+  app.post<{ Params: { id: string } }>('/shipments/:id/proof-of-delivery', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const body = proofSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Proof data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+
+    const { recipientName, recipientPin, latitude, longitude, notes, photoUrl } = body.data;
+
+    let confirmationMethod: 'PIN' | 'PHOTO' | 'PIN_AND_PHOTO' | 'MANUAL';
+    if (recipientPin && photoUrl) confirmationMethod = 'PIN_AND_PHOTO';
+    else if (recipientPin) confirmationMethod = 'PIN';
+    else if (photoUrl) confirmationMethod = 'PHOTO';
+    else confirmationMethod = 'MANUAL';
+
+    const pinHash = recipientPin ? await bcryptHash(recipientPin, 10) : null;
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const found = await client.query<{
+        deliveryId: string;
+        state: DeliveryState;
+        riderId: string | null;
+      }>(
+        `SELECT d.id AS "deliveryId", d.state, a.rider_id AS "riderId"
+         FROM shipments s
+         JOIN deliveries d ON d.shipment_id = s.id
+         LEFT JOIN delivery_assignments a ON a.delivery_id = d.id AND a.ended_at IS NULL
+         WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)
+         FOR UPDATE OF d`,
+        [partner.id, id],
+      );
+      const row = found.rows[0];
+
+      if (!row) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Shipment not found.' });
+      }
+
+      const existing = await client.query(
+        'SELECT 1 FROM proof_of_delivery WHERE delivery_id = $1',
+        [row.deliveryId],
+      );
+      if (existing.rowCount && existing.rowCount > 0) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'ALREADY_PROOF_SUBMITTED',
+          message: 'Proof of delivery has already been submitted for this shipment.',
+        });
+      }
+
+      if (!canTransition(row.state, 'DELIVERED')) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({
+          error: 'INVALID_STATE_TRANSITION',
+          message: `Proof can only be submitted from RIDER_ARRIVED_AT_DESTINATION, not ${row.state}.`,
+          currentState: row.state,
+        });
+      }
+
+      const proof = await client.query<{ id: string; recorded_at: Date }>(
+        `INSERT INTO proof_of_delivery (
+           delivery_id, uploaded_by, object_key, content_type, checksum,
+           recipient_name, recipient_pin_hash, latitude, longitude,
+           delivery_notes, confirmation_method, partner_id, photo_url
+         ) VALUES (
+           $1, NULL, NULL, NULL, NULL,
+           $2, $3, $4, $5,
+           $6, $7, $8, $9
+         ) RETURNING id, recorded_at`,
+        [
+          row.deliveryId,
+          recipientName,
+          pinHash,
+          latitude ?? null,
+          longitude ?? null,
+          notes ?? null,
+          confirmationMethod,
+          partner.id,
+          photoUrl ?? null,
+        ],
+      );
+
+      await client.query(
+        `UPDATE deliveries
+         SET state = 'DELIVERED', updated_at = now(), current_rider_id = NULL
+         WHERE id = $1`,
+        [row.deliveryId],
+      );
+      await client.query(
+        `UPDATE delivery_assignments SET ended_at = now(), tracking_enabled = false
+         WHERE delivery_id = $1 AND ended_at IS NULL`,
+        [row.deliveryId],
+      );
+      await client.query(
+        `UPDATE tracking_sessions SET revoked_at = now()
+         WHERE delivery_id = $1 AND revoked_at IS NULL`,
+        [row.deliveryId],
+      );
+      if (row.riderId) {
+        await client.query(
+          `UPDATE rider_profiles SET available = true WHERE user_id = $1`,
+          [row.riderId],
+        );
+      }
+
+      await client.query(
+        `INSERT INTO delivery_events
+           (delivery_id, event_type, from_state, to_state, details)
+         VALUES ($1, 'PROOF_SUBMITTED', $2::delivery_state, 'DELIVERED'::delivery_state, $3::jsonb)`,
+        [
+          row.deliveryId,
+          row.state,
+          JSON.stringify({
+            source: 'partner_api',
+            partnerId: partner.id,
+            confirmationMethod,
+            proofId: proof.rows[0].id,
+          }),
+        ],
+      );
+
+      await client.query('COMMIT');
+
+      return reply.code(201).send({
+        proofId: proof.rows[0].id,
+        deliveryId: row.deliveryId,
+        state: 'DELIVERED',
+        confirmationMethod,
+        recordedAt: proof.rows[0].recorded_at,
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Proof submission failed.' });
+    } finally {
+      client.release();
+    }
+  });
+
+  // ---------- Retrieve Proof of Delivery ----------
+  app.get<{ Params: { id: string } }>('/shipments/:id/proof-of-delivery', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+
+    const result = await pool.query(
+      `SELECT p.id AS "proofId", p.delivery_id AS "deliveryId",
+              p.recipient_name AS "recipientName", p.latitude, p.longitude,
+              p.delivery_notes AS "deliveryNotes",
+              p.confirmation_method AS "confirmationMethod",
+              p.photo_url AS "photoUrl",
+              p.recorded_at AS "recordedAt"
+       FROM proof_of_delivery p
+       JOIN deliveries d ON d.id = p.delivery_id
+       JOIN shipments s ON s.id = d.shipment_id
+       WHERE s.partner_id = $1 AND (s.id::text = $2 OR s.tracking_code = $2)`,
+      [partner.id, id],
+    );
+    const proof = result.rows[0];
+    if (!proof) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Proof not found.' });
+    }
+    return proof;
   });
 }
