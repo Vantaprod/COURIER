@@ -124,6 +124,27 @@ const eventSchema = z.object({
   details: z.record(z.string(), z.unknown()).optional(),
 });
 
+const WEBHOOK_EVENTS = [
+  'shipment.created',
+  'shipment.confirmed',
+  'shipment.assigned',
+  'shipment.picked_up',
+  'shipment.in_transit',
+  'shipment.delivered',
+  'shipment.failed',
+  'shipment.cancelled',
+  'shipment.returned',
+  'shipment.location_updated',
+] as const;
+
+const webhookCreateSchema = z.object({
+  url: z.string().url().max(2000).refine(
+    (u) => u.startsWith('https://') || u.startsWith('http://localhost'),
+    { message: 'URL must use HTTPS (or http://localhost for testing).' },
+  ),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).max(20),
+});
+
 const proofSchema = z.object({
   recipientName: z.string().trim().min(1).max(200),
   recipientPin: z.string().trim().min(3).max(10).optional(),
@@ -867,5 +888,87 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Proof not found.' });
     }
     return proof;
+  });
+
+  // ---------- Webhook subscriptions ----------
+  app.post('/webhooks', async (request, reply) => {
+    const partner = request.partner!;
+    const body = webhookCreateSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Webhook subscription data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+
+    const secret = `whsec_${randomBytes(24).toString('base64url')}`;
+    const result = await pool.query<{ id: string; created_at: Date }>(
+      `INSERT INTO webhook_subscriptions (partner_id, url, secret, events)
+       VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+      [partner.id, body.data.url, secret, body.data.events],
+    );
+    const created = result.rows[0]!;
+
+    return reply.code(201).send({
+      id: created.id,
+      url: body.data.url,
+      events: body.data.events,
+      secret,
+      createdAt: created.created_at,
+      note: 'Save this secret now. It cannot be retrieved again.',
+    });
+  });
+
+  app.get('/webhooks', async (request) => {
+    const partner = request.partner!;
+    const result = await pool.query(
+      `SELECT id, url, events, active, created_at AS "createdAt"
+       FROM webhook_subscriptions
+       WHERE partner_id = $1
+       ORDER BY created_at DESC`,
+      [partner.id],
+    );
+    return { webhooks: result.rows };
+  });
+
+  app.delete<{ Params: { id: string } }>('/webhooks/:id', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const result = await pool.query(
+      `DELETE FROM webhook_subscriptions
+       WHERE id = $1 AND partner_id = $2
+       RETURNING id`,
+      [id, partner.id],
+    );
+    if (result.rowCount === 0) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Webhook subscription not found.' });
+    }
+    return reply.code(204).send();
+  });
+
+  app.get<{ Params: { id: string } }>('/webhooks/:id/deliveries', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const ownership = await pool.query(
+      `SELECT 1 FROM webhook_subscriptions WHERE id = $1 AND partner_id = $2`,
+      [id, partner.id],
+    );
+    if (ownership.rowCount === 0) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Webhook subscription not found.' });
+    }
+    const deliveries = await pool.query(
+      `SELECT id, event_id AS "eventId", status_code AS "statusCode",
+              attempt_count AS "attemptCount",
+              next_retry_at AS "nextRetryAt",
+              created_at AS "createdAt",
+              completed_at AS "completedAt"
+       FROM webhook_deliveries
+       WHERE subscription_id = $1
+       ORDER BY created_at DESC
+       LIMIT 100`,
+      [id],
+    );
+    return { deliveries: deliveries.rows };
   });
 }

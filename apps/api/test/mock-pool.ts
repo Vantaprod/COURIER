@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { pool } from '../src/db.js';
 import { hashApiKey, type Partner } from '../src/api-v1.js';
 
@@ -24,6 +25,18 @@ export interface IdempotencyEntry {
 
 export type IdempotencyStore = Map<string, IdempotencyEntry>;
 
+export interface WebhookSubscription {
+  id: string;
+  partnerId: string;
+  url: string;
+  secret: string;
+  events: string[];
+  active: boolean;
+  createdAt: Date;
+}
+
+export type WebhookStore = Map<string, WebhookSubscription>;
+
 export interface MockPoolResponses {
   keyLookup?: { partner: Partner } | null;
   shipmentRows?: Array<Record<string, unknown>>;
@@ -33,6 +46,7 @@ export interface MockPoolResponses {
 
 export interface InstallOptions {
   idempotencyStore?: IdempotencyStore;
+  webhookStore?: WebhookStore;
 }
 
 export function installPoolMock(
@@ -43,6 +57,7 @@ export function installPoolMock(
   const deliveryRows = responses.deliveryRows ?? [];
   const eventRows = responses.eventRows ?? [];
   const store: IdempotencyStore = options?.idempotencyStore ?? new Map();
+  const webhookStore: WebhookStore = options?.webhookStore ?? new Map();
 
   const respond = (sql: string, params?: unknown[]) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
@@ -131,6 +146,66 @@ export function installPoolMock(
     }
     if (sql.includes('FROM deliveries d') && sql.includes('JOIN shipments s')) {
       return { rows: deliveryRows, rowCount: deliveryRows.length };
+    }
+
+    if (sql.includes('INSERT INTO webhook_subscriptions')) {
+      const partnerId = params?.[0] as string;
+      const url = params?.[1] as string;
+      const secret = params?.[2] as string;
+      const events = params?.[3] as string[];
+      const id = randomUUID();
+      const createdAt = new Date();
+      webhookStore.set(id, {
+        id,
+        partnerId,
+        url,
+        secret,
+        events,
+        active: true,
+        createdAt,
+      });
+      return {
+        rows: [{ id, created_at: createdAt }],
+        rowCount: 1,
+      };
+    }
+
+    if (sql.includes('DELETE FROM webhook_subscriptions')) {
+      const id = params?.[0] as string;
+      const partnerId = params?.[1] as string;
+      const sub = webhookStore.get(id);
+      if (sub && sub.partnerId === partnerId) {
+        webhookStore.delete(id);
+        return { rows: [{ id }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+
+    if (sql.includes('SELECT 1 FROM webhook_subscriptions')) {
+      const id = params?.[0] as string;
+      const partnerId = params?.[1] as string;
+      const sub = webhookStore.get(id);
+      const found = sub && sub.partnerId === partnerId;
+      return { rows: found ? [{ '?column?': 1 }] : [], rowCount: found ? 1 : 0 };
+    }
+
+    if (sql.includes('FROM webhook_subscriptions') && sql.includes('WHERE partner_id')) {
+      const partnerId = params?.[0] as string;
+      const rows = Array.from(webhookStore.values())
+        .filter((s) => s.partnerId === partnerId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((s) => ({
+          id: s.id,
+          url: s.url,
+          events: s.events,
+          active: s.active,
+          createdAt: s.createdAt,
+        }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (sql.includes('FROM webhook_deliveries')) {
+      return { rows: [], rowCount: 0 };
     }
     return { rows: [], rowCount: 0 };
   };
