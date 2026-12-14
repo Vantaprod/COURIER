@@ -12,6 +12,7 @@ import {
 import { validateLocationEvent } from './domain/location-validation.js';
 import { registerIdempotencyHooks } from './idempotency.js';
 import { registerPartnerRateLimit } from './rate-limit.js';
+import { registerUsageLogger } from './usage-logger.js';
 
 export interface Partner {
   id: string;
@@ -135,7 +136,7 @@ const proofSchema = z.object({
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   app.decorateRequest('partner', null);
 
-  app.addHook('preHandler', async (request, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     const key = extractApiKey(request);
     if (!key) {
       reply.code(401).send({
@@ -158,6 +159,7 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   // Idempotency hooks — registered INSIDE this plugin scope so they apply to all routes below
   registerPartnerRateLimit(app);
   registerIdempotencyHooks(app);
+  registerUsageLogger(app);
 
   app.get('/health', async (request) => ({
     ok: true,

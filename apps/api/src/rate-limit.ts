@@ -22,7 +22,7 @@ const cleanup = setInterval(() => {
 cleanup.unref();
 
 export function registerPartnerRateLimit(app: FastifyInstance): void {
-  app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
+  app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     const partner = (request as FastifyRequest & { partner?: Partner | null }).partner;
     if (!partner) return; // auth will have rejected already
 
