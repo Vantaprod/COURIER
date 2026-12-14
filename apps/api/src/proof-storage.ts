@@ -65,7 +65,7 @@ export async function createProofUpload(
     { expiresIn: 300 },
   );
   return {
-    uploadId: upload.rows[0].id,
+    uploadId: upload.rows[0]!.id,
     uploadUrl,
     objectKey,
     expiresInSeconds: 300,

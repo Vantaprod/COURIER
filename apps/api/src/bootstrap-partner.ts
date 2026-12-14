@@ -30,14 +30,14 @@ async function main() {
       await client.query(
         `INSERT INTO partner_api_keys (partner_id, name, key_prefix, key_hash, environment)
          VALUES ($1, $2, $3, $4, $5)`,
-        [partner.rows[0].id, 'Initial key', prefix, keyHash, environment],
+        [partner.rows[0]!.id, 'Initial key', prefix, keyHash, environment],
       );
       await client.query('COMMIT');
 
       console.log('=========================================================');
       console.log('Partner created successfully');
       console.log('=========================================================');
-      console.log(`Partner ID:    ${partner.rows[0].id}`);
+      console.log(`Partner ID:    ${partner.rows[0]!.id}`);
       console.log(`Partner name:  ${name}`);
       console.log(`Email:         ${email}`);
       console.log(`Environment:   ${environment}`);

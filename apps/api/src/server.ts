@@ -210,7 +210,7 @@ export async function buildServer() {
     sign: { expiresIn: '15m' },
   });
 
-  const authenticate: preHandlerHookHandler = async (request, reply) => {
+  const authenticate = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     try {
       await request.jwtVerify();
     } catch {
@@ -278,7 +278,7 @@ export async function buildServer() {
            RETURNING id, email, full_name AS "fullName", role`,
           [body.email, passwordHash, body.fullName],
         );
-        const user = result.rows[0];
+        const user = result.rows[0]!;
         return reply.code(201).send(await issueTokens(user));
       } catch (error) {
         if ((error as { code?: string }).code === '23505') {
@@ -305,7 +305,7 @@ export async function buildServer() {
          FROM app_users WHERE lower(email) = lower($1) AND is_active = true`,
         [body.email],
       );
-      const user = result.rows[0];
+      const user = result.rows[0]!;
       const valid = user ? await compare(body.password, user.passwordHash) : false;
       if (!user || !valid) {
         return reply.code(401).send({
@@ -425,10 +425,10 @@ export async function buildServer() {
         await client.query(
           `INSERT INTO rider_profiles (user_id, public_name, vehicle_label)
            VALUES ($1, $2, $3)`,
-          [user.rows[0].id, body.publicName, body.vehicleLabel ?? null],
+          [user.rows[0]!.id, body.publicName, body.vehicleLabel ?? null],
         );
         await client.query('COMMIT');
-        return reply.code(201).send({ riderId: user.rows[0].id });
+        return reply.code(201).send({ riderId: user.rows[0]!.id });
       } catch (error) {
         await client.query('ROLLBACK');
         if ((error as { code?: string }).code === '23505') {
@@ -498,7 +498,7 @@ export async function buildServer() {
         );
         await client.query(
           `INSERT INTO deliveries (id, shipment_id, state) VALUES ($1, $2, 'CREATED')`,
-          [deliveryId, shipment.rows[0].id],
+          [deliveryId, shipment.rows[0]!.id],
         );
         await client.query(
           `INSERT INTO delivery_events (delivery_id, actor_id, event_type, to_state)
@@ -918,7 +918,7 @@ export async function buildServer() {
           `SELECT 1 FROM delivery_assignments WHERE rider_id = $1 AND ended_at IS NULL`,
           [rider.id],
         );
-        if (profile.rowCount === 0 || !profile.rows[0].available || activeAssignments.rowCount > 0) {
+        if (profile.rowCount === 0 || !profile.rows[0]!.available || (activeAssignments.rowCount ?? 0) > 0) {
           await client.query('ROLLBACK');
           return reply.code(409).send({
             error: 'RIDER_UNAVAILABLE',
@@ -929,7 +929,7 @@ export async function buildServer() {
           'SELECT state FROM deliveries WHERE id = $1 FOR UPDATE',
           [deliveryId],
         );
-        if (found.rowCount === 0 || found.rows[0].state !== 'SEARCHING_FOR_RIDER') {
+        if (found.rowCount === 0 || found.rows[0]!.state !== 'SEARCHING_FOR_RIDER') {
           await client.query('ROLLBACK');
           return reply.code(409).send({
             error: 'JOB_UNAVAILABLE',
@@ -961,7 +961,7 @@ export async function buildServer() {
           state: 'RIDER_ASSIGNED',
           recordedAt: new Date().toISOString(),
         });
-        return reply.code(201).send({ assignmentId: assignment.rows[0].id });
+        return reply.code(201).send({ assignmentId: assignment.rows[0]!.id });
       } catch (error) {
         await client.query('ROLLBACK');
         if ((error as { code?: string }).code === '23505') {
@@ -995,7 +995,7 @@ export async function buildServer() {
           await client.query('ROLLBACK');
           return reply.code(404).send({ error: 'NOT_FOUND', message: 'Delivery not found.' });
         }
-        let current = delivery.rows[0].state;
+        let current = delivery.rows[0]!.state;
         if (current === 'CREATED') {
           assertTransition(current, 'CONFIRMED');
           await client.query(
@@ -1056,7 +1056,7 @@ export async function buildServer() {
           message: 'Location sharing is limited to your active delivery assignment.',
         });
       }
-      if (body.enabled && !isLocationSharingState(assignment.rows[0].state)) {
+      if (body.enabled && !isLocationSharingState(assignment.rows[0]!.state)) {
         return reply.code(409).send({
           error: 'DELIVERY_NOT_ACTIVE',
           message: 'Location sharing is only available during an active delivery.',
@@ -1124,7 +1124,7 @@ export async function buildServer() {
             message: 'Enable sharing for your active delivery before sending location.',
           });
         }
-        locationAccess = assignment.rows[0];
+        locationAccess = assignment.rows[0]!;
         if (!isLocationSharingState(locationAccess.state!)) {
           return reply.code(409).send({
             error: 'DELIVERY_NOT_ACTIVE',
@@ -1159,7 +1159,7 @@ export async function buildServer() {
             message: 'Enable rider availability before sharing an availability location.',
           });
         }
-        locationAccess = { state: null, ...availability.rows[0] };
+        locationAccess = { state: null, ...availability.rows[0]! };
       }
 
       const validationMessage = validateLocationEvent(
@@ -1288,7 +1288,7 @@ export async function buildServer() {
             message: 'Delivery or active rider was not found.',
           });
         }
-        const current = delivery.rows[0].state;
+        const current = delivery.rows[0]!.state;
         if (
           ![
             'SEARCHING_FOR_RIDER',
@@ -1312,8 +1312,8 @@ export async function buildServer() {
           [deliveryId, body.data.riderId],
         );
         if (
-          (!rider.rows[0].available && currentAssignment.rowCount === 0) ||
-          otherAssignment.rowCount > 0
+          (!rider.rows[0]!.available && currentAssignment.rowCount === 0) ||
+          (otherAssignment.rowCount ?? 0) > 0
         ) {
           await client.query('ROLLBACK');
           return reply.code(409).send({
@@ -1407,7 +1407,7 @@ export async function buildServer() {
          ) VALUES ($1, $2, $3, 'PENDING', $4) RETURNING id`,
         [deliveryId, rider.id, body.toRiderId, body.notes ?? null],
       );
-      return reply.code(201).send({ handoverId: result.rows[0].id, status: 'PENDING' });
+      return reply.code(201).send({ handoverId: result.rows[0]!.id, status: 'PENDING' });
     },
   );
 
@@ -1453,7 +1453,7 @@ export async function buildServer() {
            WHERE rider_id = $1 AND ended_at IS NULL FOR UPDATE`,
           [rider.id],
         );
-        if (receiver.rowCount === 0 || !receiver.rows[0].available || existingAssignment.rowCount > 0) {
+        if (receiver.rowCount === 0 || !receiver.rows[0]!.available || (existingAssignment.rowCount ?? 0) > 0) {
           await client.query('ROLLBACK');
           return reply.code(409).send({
             error: 'RIDER_UNAVAILABLE',
@@ -1853,7 +1853,7 @@ async function transitionDelivery(
       await client.query('ROLLBACK');
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Delivery not found.' });
     }
-    const current = delivery.rows[0].state;
+    const current = delivery.rows[0]!.state;
     try {
       assertTransition(current, nextState);
     } catch (error) {
