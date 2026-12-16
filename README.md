@@ -31,6 +31,7 @@ Platform endpoints (JWT via `POST /auth/login`):
 Partner API - prefix `/api/v1`, authenticated with an API key (`Authorization: Bearer cr_...` or `x-api-key`):
 
 - `GET /api/v1/health`, `GET /api/v1/partners/me`
+- `GET /api/v1/openapi.json` - machine-readable OpenAPI 3.1 contract for the partner API, public tracking and ops endpoints (no auth)
 - API keys - `POST /api/v1/keys` (rotate; optional revoke current), `GET /api/v1/keys`, `DELETE /api/v1/keys/:id`
 - Quotations - `POST /api/v1/quotes`, `GET /api/v1/quotes/:id`, `POST /api/v1/quotes/:id/accept`
 - Shipments - `GET /api/v1/shipments`, `GET /api/v1/shipments/:id`, `GET /api/v1/shipments/:id/tracking`, `POST /api/v1/shipments`, `POST /api/v1/shipments/:id/events`, `POST /api/v1/shipments/:id/cancel`

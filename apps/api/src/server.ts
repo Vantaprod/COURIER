@@ -29,6 +29,7 @@ import { registerHealthRoutes } from './health.js';
 import type { Principal, Role } from './types.js';
 import { registerAdminRiderRoutes } from './admin-riders.js';
 import { registerPublicTrackingRoutes } from './public-tracking.js';
+import { registerOpenApiRoutes } from './openapi.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
@@ -250,6 +251,7 @@ export async function buildServer() {
   registerErrorHandler(app);
   registerHealthRoutes(app);
   registerPublicTrackingRoutes(app);
+  registerOpenApiRoutes(app);
 
   app.get('/health', async () => {
     await pool.query('SELECT 1');
