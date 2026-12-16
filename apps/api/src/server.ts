@@ -26,21 +26,8 @@ import { apiV1Plugin } from './api-v1.js';
 import { registerErrorHandler } from './error-handler.js';
 import { processWebhookDeliveries } from './webhook-worker.js';
 import { registerHealthRoutes } from './health.js';
-
-type Role = 'CUSTOMER' | 'RIDER' | 'DISPATCHER' | 'ADMIN';
-
-interface Principal {
-  id: string;
-  email: string;
-  fullName: string;
-  role: Role;
-}
-
-declare module 'fastify' {
-  interface FastifyRequest {
-    principal: Principal | null;
-  }
-}
+import type { Principal, Role } from './types.js';
+import { registerAdminRiderRoutes } from './admin-riders.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
@@ -446,6 +433,8 @@ export async function buildServer() {
       }
     },
   );
+
+  registerAdminRiderRoutes(app, { requireRoles });
 
   app.post(
     '/deliveries',

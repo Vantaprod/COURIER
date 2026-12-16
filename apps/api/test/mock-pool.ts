@@ -94,6 +94,20 @@ export interface QuoteRecord {
 
 export type QuoteStore = Map<string, QuoteRecord>;
 
+export interface AdminRiderRecord {
+  id: string;
+  email: string;
+  fullName: string;
+  isActive: boolean;
+  createdAt: Date;
+  publicName: string;
+  vehicleLabel: string | null;
+  available: boolean;
+  activeDelivery: boolean;
+}
+
+export type AdminRiderStore = Map<string, AdminRiderRecord>;
+
 export interface MockPoolResponses {
   keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null } | null;
   shipmentRows?: Array<Record<string, unknown>>;
@@ -108,6 +122,7 @@ export interface InstallOptions {
   webhookDeliveryStore?: WebhookDeliveryStore;
   apiKeyStore?: ApiKeyStore;
   quoteStore?: QuoteStore;
+  adminRiderStore?: AdminRiderStore;
 }
 
 export function installPoolMock(
@@ -123,6 +138,7 @@ export function installPoolMock(
   const webhookDeliveryStore: WebhookDeliveryStore = options?.webhookDeliveryStore ?? new Map();
   const apiKeyStore: ApiKeyStore = options?.apiKeyStore ?? new Map();
   const quoteStore: QuoteStore = options?.quoteStore ?? new Map();
+  const adminRiderStore: AdminRiderStore = options?.adminRiderStore ?? new Map();
   if (responses.keyLookup) {
     apiKeyStore.set(TEST_KEY_ID, {
       id: TEST_KEY_ID,
@@ -141,6 +157,85 @@ export function installPoolMock(
   const respond = (sql: string, params?: unknown[]) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
       return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('FROM app_users u') && sql.includes('JOIN rider_profiles rp')) {
+      if (sql.includes('FOR UPDATE OF u, rp')) {
+        const id = params?.[0] as string;
+        const rec = adminRiderStore.get(id);
+        if (!rec) return { rows: [], rowCount: 0 };
+        return { rows: [{ id: rec.id, available: rec.available }], rowCount: 1 };
+      }
+      if (sql.includes('ORDER BY u.created_at DESC')) {
+        const active = params?.[0] as boolean | null | undefined;
+        const rows = Array.from(adminRiderStore.values())
+          .filter((r) => active == null || r.isActive === active)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .map((r) => ({
+            id: r.id, email: r.email, fullName: r.fullName, isActive: r.isActive,
+            createdAt: r.createdAt, publicName: r.publicName,
+            vehicleLabel: r.vehicleLabel, available: r.available,
+          }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.includes("WHERE u.id = $1 AND u.role = 'RIDER'")) {
+        const id = params?.[0] as string;
+        const rec = adminRiderStore.get(id);
+        if (!rec) return { rows: [], rowCount: 0 };
+        return {
+          rows: [{
+            id: rec.id, email: rec.email, fullName: rec.fullName, isActive: rec.isActive,
+            createdAt: rec.createdAt, publicName: rec.publicName,
+            vehicleLabel: rec.vehicleLabel, available: rec.available,
+          }],
+          rowCount: 1,
+        };
+      }
+    }
+    if (sql.includes('SELECT 1 FROM delivery_assignments') && sql.includes('ended_at IS NULL')) {
+      const id = params?.[0] as string;
+      const rec = adminRiderStore.get(id);
+      return rec?.activeDelivery
+        ? { rows: [{ '?column?': 1 }], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('UPDATE app_users') && sql.includes('COALESCE($2, full_name)')) {
+      const id = params?.[0] as string;
+      const fullName = params?.[1] as string | null;
+      const setActive = params?.[2] as boolean;
+      const isActive = params?.[3] as boolean;
+      const rec = adminRiderStore.get(id);
+      if (!rec) return { rows: [], rowCount: 0 };
+      if (fullName !== null) rec.fullName = fullName;
+      if (setActive) rec.isActive = isActive;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE app_users SET is_active = false')) {
+      const id = params?.[0] as string;
+      const rec = adminRiderStore.get(id);
+      if (rec) rec.isActive = false;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE rider_profiles') && sql.includes('COALESCE($2, public_name)')) {
+      const id = params?.[0] as string;
+      const publicName = params?.[1] as string | null;
+      const setVehicle = params?.[2] as boolean;
+      const vehicleLabel = params?.[3] as string | null;
+      const deactivate = params?.[4] as boolean;
+      const rec = adminRiderStore.get(id);
+      if (!rec) return { rows: [], rowCount: 0 };
+      if (publicName !== null) rec.publicName = publicName;
+      if (setVehicle) rec.vehicleLabel = vehicleLabel;
+      if (deactivate) rec.available = false;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE rider_profiles SET available = false')) {
+      const id = params?.[0] as string;
+      const rec = adminRiderStore.get(id);
+      if (rec) rec.available = false;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE refresh_sessions')) {
+      return { rows: [], rowCount: 1 };
     }
     if (sql.includes('INSERT INTO quotes')) {
       const partnerId = params?.[0] as string;
