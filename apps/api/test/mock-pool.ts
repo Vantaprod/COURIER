@@ -66,6 +66,34 @@ export interface ApiKeyRecord {
 
 export type ApiKeyStore = Map<string, ApiKeyRecord>;
 
+export interface QuoteRecord {
+  id: string;
+  partnerId: string;
+  pickupAddress: string;
+  pickupLatitude: number;
+  pickupLongitude: number;
+  destinationAddress: string;
+  destinationLatitude: number;
+  destinationLongitude: number;
+  weightKg: number;
+  size: 'S' | 'M' | 'L' | 'XL';
+  distanceMeters: number;
+  durationSeconds: number;
+  currency: string;
+  baseFeeMinor: number;
+  distanceFeeMinor: number;
+  weightFeeMinor: number;
+  subtotalMinor: number;
+  sizeMultiplierBps: number;
+  totalMinor: number;
+  expiresAt: Date;
+  acceptedAt: Date | null;
+  acceptedShipmentId: string | null;
+  createdAt: Date;
+}
+
+export type QuoteStore = Map<string, QuoteRecord>;
+
 export interface MockPoolResponses {
   keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null } | null;
   shipmentRows?: Array<Record<string, unknown>>;
@@ -79,6 +107,7 @@ export interface InstallOptions {
   webhookStore?: WebhookStore;
   webhookDeliveryStore?: WebhookDeliveryStore;
   apiKeyStore?: ApiKeyStore;
+  quoteStore?: QuoteStore;
 }
 
 export function installPoolMock(
@@ -93,6 +122,7 @@ export function installPoolMock(
   const webhookStore: WebhookStore = options?.webhookStore ?? new Map();
   const webhookDeliveryStore: WebhookDeliveryStore = options?.webhookDeliveryStore ?? new Map();
   const apiKeyStore: ApiKeyStore = options?.apiKeyStore ?? new Map();
+  const quoteStore: QuoteStore = options?.quoteStore ?? new Map();
   if (responses.keyLookup) {
     apiKeyStore.set(TEST_KEY_ID, {
       id: TEST_KEY_ID,
@@ -111,6 +141,84 @@ export function installPoolMock(
   const respond = (sql: string, params?: unknown[]) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
       return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('INSERT INTO quotes')) {
+      const partnerId = params?.[0] as string;
+      const pickupAddress = params?.[1] as string;
+      const pickupLongitude = params?.[2] as number;
+      const pickupLatitude = params?.[3] as number;
+      const destinationAddress = params?.[4] as string;
+      const destinationLongitude = params?.[5] as number;
+      const destinationLatitude = params?.[6] as number;
+      const weightKg = params?.[7] as number;
+      const size = params?.[8] as 'S' | 'M' | 'L' | 'XL';
+      const distanceMeters = params?.[9] as number;
+      const durationSeconds = params?.[10] as number;
+      const currency = params?.[11] as string;
+      const baseFeeMinor = params?.[12] as number;
+      const distanceFeeMinor = params?.[13] as number;
+      const weightFeeMinor = params?.[14] as number;
+      const subtotalMinor = params?.[15] as number;
+      const sizeMultiplierBps = params?.[16] as number;
+      const totalMinor = params?.[17] as number;
+      const expiresAt = params?.[18] as Date;
+      const id = randomUUID();
+      const createdAt = new Date();
+      quoteStore.set(id, {
+        id, partnerId, pickupAddress, pickupLatitude, pickupLongitude,
+        destinationAddress, destinationLatitude, destinationLongitude,
+        weightKg, size, distanceMeters, durationSeconds,
+        currency, baseFeeMinor, distanceFeeMinor, weightFeeMinor,
+        subtotalMinor, sizeMultiplierBps, totalMinor,
+        expiresAt, acceptedAt: null, acceptedShipmentId: null, createdAt,
+      });
+      return { rows: [{ id, created_at: createdAt }], rowCount: 1 };
+    }
+    if (sql.includes('FROM quotes') && sql.includes('WHERE')) {
+      const id = params?.[0] as string;
+      const partnerId = params?.[1] as string;
+      const rec = quoteStore.get(id);
+      if (!rec || rec.partnerId !== partnerId) return { rows: [], rowCount: 0 };
+      return {
+        rows: [{
+          id: rec.id,
+          pickupAddress: rec.pickupAddress,
+          pickupLatitude: rec.pickupLatitude,
+          pickupLongitude: rec.pickupLongitude,
+          destinationAddress: rec.destinationAddress,
+          destinationLatitude: rec.destinationLatitude,
+          destinationLongitude: rec.destinationLongitude,
+          weightKg: rec.weightKg,
+          size: rec.size,
+          distanceMeters: rec.distanceMeters,
+          durationSeconds: rec.durationSeconds,
+          currency: rec.currency,
+          baseFeeMinor: rec.baseFeeMinor,
+          distanceFeeMinor: rec.distanceFeeMinor,
+          weightFeeMinor: rec.weightFeeMinor,
+          subtotalMinor: rec.subtotalMinor,
+          sizeMultiplierBps: rec.sizeMultiplierBps,
+          totalMinor: rec.totalMinor,
+          expiresAt: rec.expiresAt,
+          acceptedAt: rec.acceptedAt,
+          acceptedShipmentId: rec.acceptedShipmentId,
+          createdAt: rec.createdAt,
+        }],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes('UPDATE quotes') && sql.includes('accepted_at = now()')) {
+      const id = params?.[0] as string;
+      const partnerId = params?.[1] as string;
+      const shipmentId = params?.[2] as string;
+      const rec = quoteStore.get(id);
+      if (!rec || rec.partnerId !== partnerId) return { rows: [], rowCount: 0 };
+      rec.acceptedAt = new Date();
+      rec.acceptedShipmentId = shipmentId;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('INSERT INTO shipments')) {
+      return { rows: [{ id: randomUUID() }], rowCount: 1 };
     }
     if (sql.includes('FROM partner_api_keys') && sql.includes('WHERE key_prefix')) {
       if (!responses.keyLookup) return { rows: [], rowCount: 0 };

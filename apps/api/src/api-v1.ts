@@ -10,6 +10,7 @@ import {
   type DeliveryState,
 } from './domain/delivery-state.js';
 import { validateLocationEvent } from './domain/location-validation.js';
+import { calculateQuote, InvalidQuoteInputError, PRICING } from './domain/pricing.js';
 import { registerIdempotencyHooks } from './idempotency.js';
 import { registerPartnerRateLimit } from './rate-limit.js';
 import { registerUsageLogger } from './usage-logger.js';
@@ -145,6 +146,23 @@ const proofSchema = z.object({
   photoUrl: z.string().url().max(2000).optional(),
 });
 
+const quoteCreateSchema = z.object({
+  pickupAddress: z.string().trim().min(5).max(500),
+  destinationAddress: z.string().trim().min(5).max(500),
+  weightKg: z.number().min(0.01).max(1000),
+  size: z.enum(['S', 'M', 'L', 'XL']),
+});
+
+const quoteAcceptSchema = z.object({
+  externalOrderReference: z.string().trim().max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  pickupContactName: z.string().trim().max(120).optional(),
+  pickupContactPhone: z.string().trim().regex(/^\+?[1-9]\d{6,14}$/).optional(),
+  destinationContactName: z.string().trim().max(120).optional(),
+  destinationContactPhone: z.string().trim().regex(/^\+?[1-9]\d{6,14}$/).optional(),
+  deliveryInstructions: z.string().trim().max(1000).optional(),
+});
+
 export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
   app.decorateRequest('partner', null);
   app.decorateRequest('partnerKeyId', null);
@@ -274,6 +292,281 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'API key not found or already revoked.' });
     }
     return reply.code(204).send();
+  });
+
+  // ---------- Quotations ----------
+  app.post('/quotes', async (request, reply) => {
+    const partner = request.partner!;
+    const body = quoteCreateSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Quote request data is invalid.',
+        issues: body.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+
+    let pickup;
+    let destination;
+    try {
+      [pickup, destination] = await Promise.all([
+        opts.maps.geocode(body.data.pickupAddress),
+        opts.maps.geocode(body.data.destinationAddress),
+      ]);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Google Maps provider timed out.') {
+        return reply.code(503).send({ error: 'MAPS_PROVIDER_TIMEOUT', message: 'The maps provider did not respond in time. Please retry.' });
+      }
+      if (error instanceof Error && error.message === 'Google Maps provider is not configured.') {
+        return reply.code(503).send({ error: 'MAPS_PROVIDER_NOT_CONFIGURED', message: 'Address and routing services are not configured on this server.' });
+      }
+      if (error instanceof Error && error.message.startsWith('Address could not be geocoded')) {
+        return reply.code(422).send({ error: 'ADDRESS_NOT_FOUND', message: error.message });
+      }
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Quote could not be calculated.' });
+    }
+
+    let route;
+    try {
+      route = await opts.maps.route(
+        { latitude: pickup.latitude, longitude: pickup.longitude },
+        { latitude: destination.latitude, longitude: destination.longitude },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Google Maps provider timed out.') {
+        return reply.code(503).send({ error: 'MAPS_PROVIDER_TIMEOUT', message: 'The maps provider did not respond in time. Please retry.' });
+      }
+      if (error instanceof Error && error.message === 'Google Maps provider is not configured.') {
+        return reply.code(503).send({ error: 'MAPS_PROVIDER_NOT_CONFIGURED', message: 'Address and routing services are not configured on this server.' });
+      }
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Quote could not be calculated.' });
+    }
+
+    let breakdown;
+    try {
+      breakdown = calculateQuote({
+        distanceMeters: route.distanceMeters,
+        weightKg: body.data.weightKg,
+        size: body.data.size,
+      });
+    } catch (error) {
+      if (error instanceof InvalidQuoteInputError) {
+        return reply.code(400).send({ error: 'INVALID_QUOTE_INPUT', message: error.message });
+      }
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Quote could not be calculated.' });
+    }
+
+    const expiresAt = new Date(Date.now() + PRICING.ttlSeconds * 1000);
+
+    const result = await pool.query<{ id: string; created_at: Date }>(
+      `INSERT INTO quotes (
+         partner_id, pickup_address, pickup_point, destination_address, destination_point,
+         weight_kg, size, distance_meters, duration_seconds,
+         currency, base_fee_minor, distance_fee_minor, weight_fee_minor,
+         subtotal_minor, size_multiplier_bps, total_minor, expires_at
+       ) VALUES (
+         $1, $2, ST_SetSRID(ST_MakePoint($3, $4), 4326), $5, ST_SetSRID(ST_MakePoint($6, $7), 4326),
+         $8, $9, $10, $11,
+         $12, $13, $14, $15,
+         $16, $17, $18, $19
+       ) RETURNING id, created_at`,
+      [
+        partner.id,
+        pickup.formattedAddress, pickup.longitude, pickup.latitude,
+        destination.formattedAddress, destination.longitude, destination.latitude,
+        body.data.weightKg, body.data.size,
+        breakdown.distanceMeters, route.durationSeconds,
+        breakdown.currency,
+        breakdown.baseFeeMinor, breakdown.distanceFeeMinor, breakdown.weightFeeMinor,
+        breakdown.subtotalMinor, breakdown.sizeMultiplierBps, breakdown.totalMinor,
+        expiresAt,
+      ],
+    );
+    const created = result.rows[0]!;
+
+    return reply.code(201).send({
+      id: created.id,
+      pickup: { address: pickup.formattedAddress, latitude: pickup.latitude, longitude: pickup.longitude },
+      destination: { address: destination.formattedAddress, latitude: destination.latitude, longitude: destination.longitude },
+      weightKg: body.data.weightKg,
+      size: body.data.size,
+      distanceMeters: breakdown.distanceMeters,
+      durationSeconds: route.durationSeconds,
+      currency: breakdown.currency,
+      breakdown: {
+        baseFeeMinor: breakdown.baseFeeMinor,
+        distanceFeeMinor: breakdown.distanceFeeMinor,
+        weightFeeMinor: breakdown.weightFeeMinor,
+        subtotalMinor: breakdown.subtotalMinor,
+        sizeMultiplierBps: breakdown.sizeMultiplierBps,
+        totalMinor: breakdown.totalMinor,
+      },
+      expiresAt,
+      createdAt: created.created_at,
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/quotes/:id', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+
+    const result = await pool.query(
+      `SELECT q.id,
+              q.pickup_address AS "pickupAddress",
+              ST_Y(q.pickup_point) AS "pickupLatitude",
+              ST_X(q.pickup_point) AS "pickupLongitude",
+              q.destination_address AS "destinationAddress",
+              ST_Y(q.destination_point) AS "destinationLatitude",
+              ST_X(q.destination_point) AS "destinationLongitude",
+              q.weight_kg AS "weightKg",
+              q.size,
+              q.distance_meters AS "distanceMeters",
+              q.duration_seconds AS "durationSeconds",
+              q.currency,
+              q.base_fee_minor AS "baseFeeMinor",
+              q.distance_fee_minor AS "distanceFeeMinor",
+              q.weight_fee_minor AS "weightFeeMinor",
+              q.subtotal_minor AS "subtotalMinor",
+              q.size_multiplier_bps AS "sizeMultiplierBps",
+              q.total_minor AS "totalMinor",
+              q.expires_at AS "expiresAt",
+              q.accepted_at AS "acceptedAt",
+              q.accepted_shipment_id AS "acceptedShipmentId",
+              q.created_at AS "createdAt"
+       FROM quotes q
+       WHERE q.id = $1 AND q.partner_id = $2`,
+      [id, partner.id],
+    );
+    const quote = result.rows[0];
+    if (!quote) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Quote not found.' });
+    }
+    return quote;
+  });
+
+  app.post<{ Params: { id: string } }>('/quotes/:id/accept', async (request, reply) => {
+    const partner = request.partner!;
+    const { id } = request.params;
+    const bodyCheck = quoteAcceptSchema.safeParse(request.body ?? {});
+    if (!bodyCheck.success) {
+      return reply.code(400).send({
+        error: 'INVALID_REQUEST',
+        message: 'Acceptance data is invalid.',
+        issues: bodyCheck.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    const body = bodyCheck.data;
+
+    const trackingCode = `CR-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const deliveryId = randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const found = await client.query<{
+        pickupAddress: string;
+        pickupLatitude: number;
+        pickupLongitude: number;
+        destinationAddress: string;
+        destinationLatitude: number;
+        destinationLongitude: number;
+        expiresAt: Date;
+        acceptedAt: Date | null;
+      }>(
+        `SELECT q.pickup_address AS "pickupAddress",
+                ST_Y(q.pickup_point) AS "pickupLatitude",
+                ST_X(q.pickup_point) AS "pickupLongitude",
+                q.destination_address AS "destinationAddress",
+                ST_Y(q.destination_point) AS "destinationLatitude",
+                ST_X(q.destination_point) AS "destinationLongitude",
+                q.expires_at AS "expiresAt",
+                q.accepted_at AS "acceptedAt"
+         FROM quotes q
+         WHERE q.id = $1 AND q.partner_id = $2
+         FOR UPDATE OF q`,
+        [id, partner.id],
+      );
+      const quote = found.rows[0];
+      if (!quote) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Quote not found.' });
+      }
+      if (quote.acceptedAt) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'ALREADY_ACCEPTED', message: 'Quote has already been accepted.' });
+      }
+      if (new Date(quote.expiresAt).getTime() <= Date.now()) {
+        await client.query('ROLLBACK');
+        return reply.code(409).send({ error: 'QUOTE_EXPIRED', message: 'Quote has expired.' });
+      }
+
+      const shipment = await client.query<{ id: string }>(
+        `INSERT INTO shipments (
+           partner_id, tracking_code, external_order_reference, parcel_description,
+           pickup_address, pickup_point, pickup_contact_name, pickup_contact_phone,
+           destination_address, destination_point, destination_contact_name,
+           destination_contact_phone, delivery_instructions
+         ) VALUES (
+           $1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($6, $7), 4326), $8, $9,
+           $10, ST_SetSRID(ST_MakePoint($11, $12), 4326), $13, $14, $15
+         ) RETURNING id`,
+        [
+          partner.id, trackingCode, body.externalOrderReference ?? null,
+          body.description ?? null, quote.pickupAddress,
+          quote.pickupLongitude, quote.pickupLatitude,
+          body.pickupContactName ?? null, body.pickupContactPhone ?? null,
+          quote.destinationAddress, quote.destinationLongitude, quote.destinationLatitude,
+          body.destinationContactName ?? null, body.destinationContactPhone ?? null,
+          body.deliveryInstructions ?? null,
+        ],
+      );
+      const shipmentId = shipment.rows[0]!.id;
+
+      await client.query(
+        `INSERT INTO deliveries (id, shipment_id, state) VALUES ($1, $2, 'CREATED')`,
+        [deliveryId, shipmentId],
+      );
+      await client.query(
+        `INSERT INTO delivery_events (delivery_id, event_type, to_state, details)
+         VALUES ($1, 'DELIVERY_CREATED', 'CREATED', $2::jsonb)`,
+        [deliveryId, JSON.stringify({ source: 'partner_api', partnerId: partner.id, quoteId: id })],
+      );
+      await client.query(
+        `UPDATE quotes
+         SET accepted_at = now(), accepted_shipment_id = $3
+         WHERE id = $1 AND partner_id = $2`,
+        [id, partner.id, shipmentId],
+      );
+      await client.query('COMMIT');
+
+      await emitWebhookEvent({
+        deliveryId,
+        eventType: 'shipment.created',
+        data: {
+          state: 'CREATED',
+          shipmentId,
+          externalOrderReference: body.externalOrderReference ?? null,
+          quoteId: id,
+        },
+      });
+
+      return reply.code(201).send({
+        quoteId: id,
+        deliveryId,
+        shipmentId,
+        trackingCode,
+        state: 'CREATED',
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      request.log.error(error);
+      return reply.code(500).send({ error: 'INTERNAL_ERROR', message: 'Quote acceptance failed.' });
+    } finally {
+      client.release();
+    }
   });
 
   app.get('/shipments', async (request, reply) => {
