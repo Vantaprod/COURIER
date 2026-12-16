@@ -1,38 +1,81 @@
 # COURIER
 
-COURIER is a logistics and delivery platform starter with a responsive Next.js
-website and an Expo / React Native mobile application. Both apps use a shared
-navy, electric-blue, and warm-orange glass visual direction.
+COURIER is a logistics and delivery platform monorepo:
 
-## Apps
+- **API** - Fastify 5 + PostgreSQL 17 + PostGIS + Socket.IO (`apps/api`)
+- **Website** - Next.js App Router marketing, customer, tracking and dispatch UI (`apps/web`)
+- **Rider app** - Expo / React Native rider console (`apps/mobile`)
 
-- `apps/web` - Next.js App Router marketing and tracking experience.
-- `apps/mobile` - Expo React Native mobile experience.
+Shared visual direction: navy, electric blue, warm orange glass.
 
+## Repository layout
+
+| Path | Description |
+| --- | --- |
+| `apps/api` | REST API, realtime gateway, migrations, webhook worker |
+| `apps/web` | Next.js site + `/api/courier/*` proxy to the API |
+| `apps/mobile` | Expo rider app (job acceptance, GPS sharing, proof of delivery) |
+| `docker-compose.yml` | PostgreSQL + PostGIS database for local development |
+
+## API surface
+
+Platform endpoints (JWT via `POST /auth/login`):
+
+- Auth - `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/socket-token`
+- Ops - `GET /healthz`, `GET /readyz`
+- Customer - `POST /deliveries`, `GET /tracking/:trackingCode`
+- Rider - `GET /rider/jobs`, `GET /rider/active-delivery`, `GET /rider/profile`, `GET /rider/colleagues`, `POST /rider/availability`, `GET /rider/handovers`, `POST /rider/jobs/:deliveryId/accept`, `POST /rider/deliveries/:deliveryId/location-sharing`, `POST /rider/locations`, `POST /rider/deliveries/:deliveryId/state`, `POST /rider/deliveries/:deliveryId/handovers`, `POST /rider/handovers/:handoverId/confirm`, `POST /rider/deliveries/:deliveryId/proof/upload-url`, `POST /rider/deliveries/:deliveryId/proof/complete`
+- Dispatch/Admin - `POST /admin/riders`, `GET /dispatch/overview`, `GET /dispatch/deliveries/:deliveryId/history`, `POST /dispatch/deliveries/:deliveryId/search`, `POST /dispatch/deliveries/:deliveryId/assign`
+
+Partner API - prefix `/api/v1`, authenticated with an API key (`Authorization: Bearer cr_...` or `x-api-key`):
+
+- `GET /api/v1/health`, `GET /api/v1/partners/me`
+- API keys - `POST /api/v1/keys` (rotate; optional revoke current), `GET /api/v1/keys`, `DELETE /api/v1/keys/:id`
+- Quotations - `POST /api/v1/quotes`, `GET /api/v1/quotes/:id`, `POST /api/v1/quotes/:id/accept`
+- Shipments - `GET /api/v1/shipments`, `GET /api/v1/shipments/:id`, `GET /api/v1/shipments/:id/tracking`, `POST /api/v1/shipments`, `POST /api/v1/shipments/:id/events`, `POST /api/v1/shipments/:id/cancel`
+- Proof of delivery - `POST /api/v1/shipments/:id/proof-of-delivery`, `GET /api/v1/shipments/:id/proof-of-delivery`
+- Driver GPS ingest - `POST /api/v1/driver/location`
+- Webhooks - `POST /api/v1/webhooks`, `GET /api/v1/webhooks`, `DELETE /api/v1/webhooks/:id`, `GET /api/v1/webhooks/:id/deliveries`
+
+### Quotation pricing
+
+Hardcoded in `apps/api/src/domain/pricing.ts` (NGN, minor units / kobo):
+
+- Base fee 50,000 - 12,000 per km - 4,000 per kg
+- Size multiplier - S x1.00, M x1.25, L x1.60, XL x2.00
+- Weight 0.01-1000 kg, quote TTL 24 h
 ## Run locally
 
-Install dependencies in each app:
+Requirements: Node 22+, Docker. Set `POSTGRES_PASSWORD` in your shell first - docker-compose reads it.
 
-```sh
-npm --prefix apps/web install
-npm --prefix apps/mobile install
-```
+    docker compose up -d
+    cp apps/api/.env.example apps/api/.env   # set DATABASE_URL + JWT_SECRET (>= 32 chars)
 
-Start the website with `npm run dev:web` and the mobile app with
-`npm run dev:mobile`.
+    npm --prefix apps/api install
+    npm --prefix apps/api run migrate        # applies apps/api/src/migrations/*.sql
+    npm --prefix apps/api run dev            # http://localhost:4000
 
-The mobile app can be opened in Expo Go or run on a configured simulator.
+    npm --prefix apps/web install
+    npm --prefix apps/web run dev            # http://localhost:3000
+
+    npm --prefix apps/mobile install
+    npm --prefix apps/mobile run start       # Expo Go / simulator
+
+Create the first partner + API key: `npm --prefix apps/api run bootstrap-partner`.
 
 ## Validation
 
-- `npm run lint:web`
-- `npm run typecheck:web`
-- `npm run typecheck:mobile`
-- `npm run build:web`
+    npm run typecheck:api
+    npm run test:api
+    npm run typecheck:web
+    npm run lint:web
+    npm run build:web
+    npm run typecheck:mobile
 
-## Integration status
+CI (`.github/workflows/ci.yml`) runs all of the above on every push and pull request: API typecheck + tests, web typecheck + lint + build, mobile typecheck.
 
-Shipment tracking is a frontend integration boundary only. No tracking API,
-shipment records, business registration, or rider application backend was
-provided, so the interface does not fabricate shipment results or submit
-applications.
+## Environment
+
+- `apps/api/.env.example` - `DATABASE_URL`, `JWT_SECRET` (>= 32 chars), `PORT`, `CORS_ORIGINS`, optional `GOOGLE_MAPS_SERVER_KEY` (geocoding/routing; quotes and shipment creation return 503 when missing), S3 proof storage, `LOCATION_RETENTION_DAYS`
+- `apps/web/.env.example` - `COURIER_API_URL`, `NEXT_PUBLIC_COURIER_SOCKET_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_KEY`
+- `apps/mobile/.env.example` - `EXPO_PUBLIC_API_URL`

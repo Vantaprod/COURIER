@@ -53,14 +53,17 @@ export default function CourierMap({
   const mapRef = useRef<google.maps.Map | null>(null);
   const markerRefs = useRef(new Map<string, google.maps.Marker>());
   const polylineRef = useRef<google.maps.Polyline | null>(null);
-  const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState('');
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY;
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState(
+    apiKey
+      ? ''
+      : 'Map view is unavailable until a restricted Google Maps browser key is configured.',
+  );
 
   useEffect(() => {
     let active = true;
     if (!apiKey) {
-      setMapError('Map view is unavailable until a restricted Google Maps browser key is configured.');
       return () => {
         active = false;
       };

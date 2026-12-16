@@ -329,7 +329,8 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
 
   async function enableSharing(scope: LocationScope, deliveryId?: string) {
     const permission = await requestLocationPermissions();
-    if (scope === 'DELIVERY' && deliveryId) {
+    try {
+      if (scope === 'DELIVERY' && deliveryId) {
       if (activeDelivery?.state === 'RIDER_ASSIGNED') {
         await courierApi(`rider/deliveries/${deliveryId}/state`, {
           method: 'POST',
@@ -379,6 +380,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
       );
     }
     throw error;
+  }
   }
 
   async function resumeDeliverySharing() {

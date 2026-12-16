@@ -1,0 +1,20 @@
+chore: harden repo - README, CI, typecheck scripts, lint fixes (item A)
+
+- README.md rewritten to match the real system (platform + partner API v1 surface,
+  pricing rules, run/migrate/validate commands, env vars)
+- apps/api/.env.example added
+- apps/web + apps/mobile: "typecheck": "tsc --noEmit" script
+- root package.json: typecheck:web / typecheck:mobile via "npm --prefix ... run typecheck"
+- track page split: server page reads searchParams, passes initialCode to TrackClient
+  (fixes react-hooks/set-state-in-effect)
+- CourierMap: missing-API-key message via lazy useState init (same lint fix)
+- fix relative import for PageFrame in dispatch delivery page
+- web build uses next build --webpack (Turbopack native bindings unavailable on win32/x64)
+- dispatch delivery page split: server page awaits params, DeliveryHistoryClient takes deliveryId prop
+  (fixes Next 16 prerender: useParams() in client component outside Suspense)
+- export const instant = false on dynamic server pages (delivery detail, track) for Next 16 prerender
+- mobile RiderConsole: add missing try { + closing brace in enableSharing (syntax error TS1005)
+- mobile App.tsx: type trackingInput ref as ComponentRef<typeof TextInput> (fixes .focus() + ref assignment)
+- CI: 3 jobs - api (typecheck + tests), web (typecheck + lint + build), mobile (typecheck)
+
+Verified locally: API typecheck, 70/70 tests, web typecheck, web lint, web build, mobile typecheck.

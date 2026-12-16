@@ -1,6 +1,6 @@
 import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import RiderConsole from './src/RiderConsole';
 import {
   Pressable,
@@ -36,7 +36,7 @@ export default function App() {
   const [trackingNumber, setTrackingNumber] = useState('');
   const [trackingMessage, setTrackingMessage] = useState('');
   const [riderMode, setRiderMode] = useState(false);
-  const trackingInput = useRef<TextInput>(null);
+  const trackingInput = useRef<ComponentRef<typeof TextInput>>(null);
 
   if (riderMode) {
     return <RiderConsole onClose={() => setRiderMode(false)} />;
