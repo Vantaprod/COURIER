@@ -24,6 +24,75 @@ jobs:
       - working-directory: apps/api
         run: npm test
 
+  api-db-smoke:
+    name: API migrations + live smoke (PostgreSQL 17 + PostGIS)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: courier
+          POSTGRES_USER: courier
+          POSTGRES_PASSWORD: courier_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U courier -d courier"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://courier:courier_ci_password@localhost:5432/courier
+      JWT_SECRET: ci_smoke_secret_at_least_32_characters_long_0001
+      PORT: '4000'
+      NODE_ENV: test
+      CORS_ORIGINS: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: npm ci
+      - name: Apply all migrations to a clean database
+        working-directory: apps/api
+        run: npm run migrate
+      - name: Re-run migrations (must be idempotent)
+        working-directory: apps/api
+        run: npm run migrate
+      - name: Verify schema
+        working-directory: apps/api
+        run: node scripts/verify-schema.mjs
+      - name: Boot API and hit health, ready, and openapi endpoints
+        working-directory: apps/api
+        run: |
+          npx tsx src/server.ts > server.log 2>&1 &
+          SERVER_PID=$!
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:4000/healthz > /dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "API did not become ready in time"
+            cat server.log
+            kill $SERVER_PID 2>/dev/null || true
+            exit 1
+          fi
+          echo "--- /healthz ---"
+          curl -fsS http://localhost:4000/healthz; echo
+          echo "--- /readyz ---"
+          curl -fsS http://localhost:4000/readyz; echo
+          echo "--- /api/v1/openapi.json (prefix) ---"
+          curl -fsS http://localhost:4000/api/v1/openapi.json | head -c 160; echo
+          kill $SERVER_PID 2>/dev/null || true
+          wait $SERVER_PID 2>/dev/null || true
+          echo "--- server.log tail ---"
+          tail -n 20 server.log
+
   web:
     name: Web typecheck + lint + build
     runs-on: ubuntu-latest
