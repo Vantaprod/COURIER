@@ -28,6 +28,7 @@ import { processWebhookDeliveries } from './webhook-worker.js';
 import { registerHealthRoutes } from './health.js';
 import type { Principal, Role } from './types.js';
 import { registerAdminRiderRoutes } from './admin-riders.js';
+import { registerPublicTrackingRoutes } from './public-tracking.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
@@ -248,6 +249,7 @@ export async function buildServer() {
 
   registerErrorHandler(app);
   registerHealthRoutes(app);
+  registerPublicTrackingRoutes(app);
 
   app.get('/health', async () => {
     await pool.query('SELECT 1');

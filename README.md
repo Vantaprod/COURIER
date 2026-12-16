@@ -24,8 +24,9 @@ Platform endpoints (JWT via `POST /auth/login`):
 - Auth - `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/socket-token`
 - Ops - `GET /healthz`, `GET /readyz`
 - Customer - `POST /deliveries`, `GET /tracking/:trackingCode`
+- Public - `GET /api/v1/public/tracking/:trackingCode` (no auth, rate-limited; tracking code, state and event timeline only - no addresses, contacts or coordinates)
 - Rider - `GET /rider/jobs`, `GET /rider/active-delivery`, `GET /rider/profile`, `GET /rider/colleagues`, `POST /rider/availability`, `GET /rider/handovers`, `POST /rider/jobs/:deliveryId/accept`, `POST /rider/deliveries/:deliveryId/location-sharing`, `POST /rider/locations`, `POST /rider/deliveries/:deliveryId/state`, `POST /rider/deliveries/:deliveryId/handovers`, `POST /rider/handovers/:handoverId/confirm`, `POST /rider/deliveries/:deliveryId/proof/upload-url`, `POST /rider/deliveries/:deliveryId/proof/complete`
-- Dispatch/Admin - `POST /admin/riders`, `GET /dispatch/overview`, `GET /dispatch/deliveries/:deliveryId/history`, `POST /dispatch/deliveries/:deliveryId/search`, `POST /dispatch/deliveries/:deliveryId/assign`
+- Dispatch/Admin - `POST /admin/riders`, `GET /admin/riders`, `PATCH /admin/riders/:id`, `DELETE /admin/riders/:id`, `GET /dispatch/overview`, `GET /dispatch/deliveries/:deliveryId/history`, `POST /dispatch/deliveries/:deliveryId/search`, `POST /dispatch/deliveries/:deliveryId/assign`
 
 Partner API - prefix `/api/v1`, authenticated with an API key (`Authorization: Bearer cr_...` or `x-api-key`):
 
