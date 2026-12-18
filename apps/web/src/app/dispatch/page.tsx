@@ -6,6 +6,7 @@ import Link from 'next/link';
 import CourierMap, { type MapPoint } from '../../components/CourierMap';
 import { courierApi } from '../../lib/courier-api';
 import { PageFrame } from '../components';
+import RiderAdminPanel from './RiderAdminPanel';
 
 interface DispatchDelivery {
   deliveryId: string;
@@ -43,6 +44,7 @@ export default function DispatchPage() {
   const [error, setError] = useState('');
   const [selectedRiders, setSelectedRiders] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
+  const [role, setRole] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const result = await courierApi<DispatchOverview>('dispatch/overview');
@@ -59,6 +61,7 @@ export default function DispatchPage() {
         if (!['ADMIN', 'DISPATCHER'].includes(session.user.role)) {
           throw new Error('Dispatch access is limited to authorized operations staff.');
         }
+        setRole(session.user.role);
         await load();
         if (!active) return;
         const apiUrl =
@@ -255,6 +258,9 @@ export default function DispatchPage() {
                     ))}
                   </section>
                 </div>
+                {role === 'ADMIN' && (
+                  <RiderAdminPanel onChanged={() => { void load(); }} />
+                )}
               </>
             )}
           </div>
