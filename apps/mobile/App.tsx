@@ -91,7 +91,7 @@ export default function App() {
           </Text>
           <Text style={styles.heroText}>
             Thoughtful delivery for everyday life and ambitious businesses.
-            Wherever it needs to go, let's move it forward.
+            Wherever it needs to go, let&apos;s move it forward.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -229,7 +229,7 @@ export default function App() {
           <View style={styles.step}>
             <Text style={styles.stepNumber}>01</Text>
             <View style={styles.stepCopy}>
-              <Text style={styles.stepTitle}>Tell us where it's going</Text>
+              <Text style={styles.stepTitle}>Tell us where it&apos;s going</Text>
               <Text style={styles.stepText}>
                 Start with the delivery details and choose what works for you.
               </Text>

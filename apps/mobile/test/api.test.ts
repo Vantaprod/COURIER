@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { clearSession, courierApi, CourierApiError, login, logout } from '../src/api';
+import { clearSession, courierApi, login, logout } from '../src/api';
 
 const secureStore = vi.hoisted(() => ({
   getItemAsync: vi.fn(),

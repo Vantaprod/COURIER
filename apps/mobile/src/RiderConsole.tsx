@@ -185,6 +185,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch; setMessage runs only after refresh() rejects
     void refresh().catch((error: unknown) => {
       if (active && !(error instanceof CourierApiError && error.status === 401)) {
         setMessage(error instanceof Error ? error.message : 'Rider profile could not be loaded.');
@@ -583,7 +584,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
       activeDelivery?.route?.encodedPolyline
         ? decodePolyline(activeDelivery.route.encodedPolyline)
         : [],
-    [activeDelivery?.route?.encodedPolyline],
+    [activeDelivery],
   );
   const hasMapPoints = Boolean(activeDelivery);
 

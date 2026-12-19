@@ -1,5 +1,5 @@
 export function decodePolyline(encoded: string) {
-  const points: Array<{ latitude: number; longitude: number }> = [];
+  const points: { latitude: number; longitude: number }[] = [];
   let index = 0;
   let latitude = 0;
   let longitude = 0;
