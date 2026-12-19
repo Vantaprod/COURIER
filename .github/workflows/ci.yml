@@ -124,7 +124,7 @@ jobs:
         run: npm run build
 
   mobile:
-    name: Mobile typecheck
+    name: Mobile typecheck + lint + test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,3 +140,7 @@ jobs:
         run: npm ci
       - working-directory: apps/mobile
         run: npm run typecheck
+      - working-directory: apps/mobile
+        run: npm run lint
+      - working-directory: apps/mobile
+        run: npm test
