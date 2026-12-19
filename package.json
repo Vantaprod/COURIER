@@ -15,6 +15,7 @@
     "test:api": "npm --prefix apps/api test",
     "migrate:api": "npm --prefix apps/api run migrate",
     "bootstrap-admin": "npm --prefix apps/api run bootstrap-admin",
-    "test:web": "npm --prefix apps/web test"
+    "test:web": "npm --prefix apps/web test",
+    "test:mobile": "npm --prefix apps/mobile test"
   }
 }
