@@ -94,7 +94,7 @@ jobs:
           tail -n 20 server.log
 
   web:
-    name: Web typecheck + lint + build
+    name: Web typecheck + lint + test + build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +109,8 @@ jobs:
         run: npm run typecheck
       - working-directory: apps/web
         run: npm run lint
+      - working-directory: apps/web
+        run: npm test
       - working-directory: apps/web
         run: npm run build
 

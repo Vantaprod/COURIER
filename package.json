@@ -14,6 +14,7 @@
     "typecheck:api": "npm --prefix apps/api run typecheck",
     "test:api": "npm --prefix apps/api test",
     "migrate:api": "npm --prefix apps/api run migrate",
-    "bootstrap-admin": "npm --prefix apps/api run bootstrap-admin"
+    "bootstrap-admin": "npm --prefix apps/api run bootstrap-admin",
+    "test:web": "npm --prefix apps/web test"
   }
 }
