@@ -17,6 +17,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/api/package-lock.json
+      - name: Verify apps/api lockfile matches package.json
+        working-directory: apps/api
+        run: npm ci --dry-run
       - working-directory: apps/api
         run: npm ci
       - working-directory: apps/api
@@ -54,6 +57,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/api/package-lock.json
+      - name: Verify apps/api lockfile matches package.json
+        working-directory: apps/api
+        run: npm ci --dry-run
       - name: Install API dependencies
         working-directory: apps/api
         run: npm ci
@@ -103,6 +109,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
+      - name: Verify apps/web lockfile matches package.json
+        working-directory: apps/web
+        run: npm ci --dry-run
       - working-directory: apps/web
         run: npm ci
       - working-directory: apps/web
@@ -124,6 +133,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      - name: Verify apps/mobile lockfile matches package.json
+        working-directory: apps/mobile
+        run: npm ci --dry-run
       - working-directory: apps/mobile
         run: npm ci
       - working-directory: apps/mobile

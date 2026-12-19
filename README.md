@@ -75,7 +75,7 @@ Create the first partner + API key: `npm --prefix apps/api run bootstrap-partner
     npm run build:web
     npm run typecheck:mobile
 
-CI (`.github/workflows/ci.yml`) runs all of the above on every push and pull request: API typecheck + tests, web typecheck + lint + test + build, mobile typecheck. A fourth job (`api-db-smoke`) boots PostgreSQL 17 + PostGIS, applies every migration from scratch, re-runs them to prove idempotency, verifies the schema (9 migrations, `quotes` table, `partner_api_keys.expires_at`), then starts the API and hits `/healthz`, `/readyz` and `/api/v1/openapi.json`.
+CI (`.github/workflows/ci.yml`) runs all of the above on every push and pull request: API typecheck + tests, web typecheck + lint + test + build, mobile typecheck. A fourth job (`api-db-smoke`) boots PostgreSQL 17 + PostGIS, applies every migration from scratch, re-runs them to prove idempotency, verifies the schema (9 migrations, `quotes` table, `partner_api_keys.expires_at`), then starts the API and hits `/healthz`, `/readyz` and `/api/v1/openapi.json`. Each job runs `npm ci --dry-run` before installing so lockfile drift fails fast.
 
 ## Environment
 
