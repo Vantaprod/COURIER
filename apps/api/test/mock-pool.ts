@@ -111,6 +111,7 @@ export type AdminRiderStore = Map<string, AdminRiderRecord>;
 export interface MockPoolResponses {
   keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null } | null;
   shipmentRows?: Array<Record<string, unknown>>;
+  shipmentTotal?: number;
   deliveryRows?: Array<Record<string, unknown>>;
   eventRows?: Array<Record<string, unknown>>;
   deliveryPartnerRows?: Array<{ partnerId: string | null; trackingCode: string }>;
@@ -447,6 +448,10 @@ export function installPoolMock(
     }
     if (sql.includes('INSERT INTO delivery_events')) {
       return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('SELECT count(*)::text AS count') && sql.includes('FROM shipments s')) {
+      const total = responses.shipmentTotal ?? shipmentRows.length;
+      return { rows: [{ count: String(total) }], rowCount: 1 };
     }
     if (sql.includes('FROM shipments s') && sql.includes('JOIN deliveries d')) {
       return { rows: shipmentRows, rowCount: shipmentRows.length };
