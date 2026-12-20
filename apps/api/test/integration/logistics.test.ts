@@ -41,6 +41,14 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   let riderOneToken!: string;
   let riderTwoToken!: string;
   let customerToken!: string;
+  let adminId!: string;
+  let adminToken!: string;
+  let requestSeq = 0;
+  const nextRemoteAddress = () => {
+    requestSeq += 1;
+    return `10.77.${(requestSeq >> 8) & 255}.${requestSeq & 255}`;
+  };
+  const inject = (opts: any) => app.inject({ ...opts, remoteAddress: nextRemoteAddress() });
 
   const trackedDeliveryIds: string[] = [];
   const trackedShipmentIds: string[] = [];
@@ -82,7 +90,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   async function createQuote() {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: '/api/v1/quotes',
       headers: partnerAuth(),
@@ -100,7 +108,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   async function acceptQuote(quoteId: string) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/api/v1/quotes/${quoteId}/accept`,
       headers: partnerAuth(),
@@ -126,17 +134,18 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   async function startRiderSearch(deliveryId: string) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/dispatch/deliveries/${deliveryId}/search`,
       headers: tokenAuth(dispatcherToken),
+      payload: '{}',
     });
     expect(res.statusCode).toBe(200);
     return res.json() as { deliveryId: string; state: string };
   }
 
   async function setRiderAvailability(token: string, available: boolean) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: '/rider/availability',
       headers: tokenAuth(token),
@@ -147,17 +156,18 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   async function acceptJob(deliveryId: string, token: string) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/rider/jobs/${deliveryId}/accept`,
       headers: tokenAuth(token),
+      payload: '{}',
     });
     expect(res.statusCode).toBe(201);
     return res.json() as { assignmentId: string };
   }
 
   async function setDeliveryState(deliveryId: string, token: string, state: string) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/rider/deliveries/${deliveryId}/state`,
       headers: tokenAuth(token),
@@ -168,7 +178,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   async function setSharing(deliveryId: string, token: string, enabled: boolean) {
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/rider/deliveries/${deliveryId}/location-sharing`,
       headers: tokenAuth(token),
@@ -185,7 +195,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     recordedAt: Date,
     overrides: Record<string, unknown> = {},
   ) {
-    return app.inject({
+    return inject({
       method: 'POST',
       url: '/rider/locations',
       headers: tokenAuth(token),
@@ -226,11 +236,12 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     await pool.query('UPDATE rider_profiles SET available = true WHERE user_id = ANY($1::uuid[])', [
       [riderOneId, riderTwoId],
     ]);
+    await pool.query('UPDATE app_users SET is_active = true WHERE id = ANY($1::uuid[])', [[riderOneId, riderTwoId]]);
   }
 
   async function cleanupAll() {
     const partnerIds = [partnerId, otherPartnerId].filter(Boolean);
-    const userIds = [dispatcherId, riderOneId, riderTwoId, customerId].filter(Boolean);
+    const userIds = [dispatcherId, riderOneId, riderTwoId, customerId, adminId].filter(Boolean);
     if (partnerIds.length > 0) {
       await pool.query(
         `DELETE FROM proof_of_delivery WHERE delivery_id IN (
@@ -325,6 +336,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     riderOneId = await insertUser('RIDER', 'IT Rider One');
     riderTwoId = await insertUser('RIDER', 'IT Rider Two');
     customerId = await insertUser('CUSTOMER', 'IT Customer');
+    adminId = await insertUser('ADMIN', 'IT Admin');
 
     await pool.query(
       `INSERT INTO rider_profiles (user_id, public_name, vehicle_label, available)
@@ -336,6 +348,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     riderOneToken = app.jwt.sign({ sub: riderOneId, role: 'RIDER' });
     riderTwoToken = app.jwt.sign({ sub: riderTwoId, role: 'RIDER' });
     customerToken = app.jwt.sign({ sub: customerId, role: 'CUSTOMER' });
+    adminToken = app.jwt.sign({ sub: adminId, role: 'ADMIN' });
   });
 
   afterEach(async () => {
@@ -344,6 +357,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
 
   afterAll(async () => {
     try {
+      await sleep(100);
       await cleanupAll();
     } finally {
       await app.close();
@@ -355,7 +369,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     const pricing = calculateQuote({ distanceMeters: 25_000, weightKg: 5, size: 'M' });
     expect(quote.breakdown.totalMinor).toBe(pricing.totalMinor);
 
-    const quoteGet = await app.inject({
+    const quoteGet = await inject({
       method: 'GET',
       url: `/api/v1/quotes/${quote.id}`,
       headers: partnerAuth(),
@@ -396,15 +410,16 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     expect(activeAssignments.rows[0]!.count).toBe(1);
 
     await setRiderAvailability(riderTwoToken, true);
-    const riderTwoAccept = await app.inject({
+    const riderTwoAccept = await inject({
       method: 'POST',
       url: `/rider/jobs/${accepted.deliveryId}/accept`,
       headers: tokenAuth(riderTwoToken),
+      payload: '{}',
     });
     expect(riderTwoAccept.statusCode).toBe(409);
     expect(riderTwoAccept.json().error).toBe('JOB_UNAVAILABLE');
 
-    const riderTwoState = await app.inject({
+    const riderTwoState = await inject({
       method: 'POST',
       url: `/rider/deliveries/${accepted.deliveryId}/state`,
       headers: tokenAuth(riderTwoToken),
@@ -412,7 +427,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     });
     expect(riderTwoState.statusCode).toBe(404);
 
-    const sharingBeforeEnRoute = await app.inject({
+    const sharingBeforeEnRoute = await inject({
       method: 'POST',
       url: `/rider/deliveries/${accepted.deliveryId}/location-sharing`,
       headers: tokenAuth(riderOneToken),
@@ -483,14 +498,14 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     await setDeliveryState(accepted.deliveryId, riderOneToken, 'PARCEL_PICKED_UP');
     await setDeliveryState(accepted.deliveryId, riderOneToken, 'IN_TRANSIT');
 
-    const publicDuringTransit = await app.inject({
+    const publicDuringTransit = await inject({
       method: 'GET',
       url: `/api/v1/public/tracking/${accepted.trackingCode}`,
     });
     expect(publicDuringTransit.statusCode).toBe(200);
     expect(publicDuringTransit.json().state).toBe('IN_TRANSIT');
 
-    const internalTracking = await app.inject({
+    const internalTracking = await inject({
       method: 'GET',
       url: `/tracking/${accepted.trackingCode}`,
       headers: tokenAuth(dispatcherToken),
@@ -505,7 +520,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
 
     await setDeliveryState(accepted.deliveryId, riderOneToken, 'RIDER_ARRIVED_AT_DESTINATION');
 
-    const prematureDelivery = await app.inject({
+    const prematureDelivery = await inject({
       method: 'POST',
       url: `/rider/deliveries/${accepted.deliveryId}/state`,
       headers: tokenAuth(riderOneToken),
@@ -514,7 +529,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     expect(prematureDelivery.statusCode).toBe(409);
     expect(prematureDelivery.json().error).toBe('PROOF_REQUIRED');
 
-    const proofResponse = await app.inject({
+    const proofResponse = await inject({
       method: 'POST',
       url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
       headers: partnerAuth(),
@@ -531,7 +546,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     const proofBody = proofResponse.json();
     expect(proofBody).toMatchObject({ state: 'DELIVERED', confirmationMethod: 'PIN_AND_PHOTO' });
 
-    const duplicateProof = await app.inject({
+    const duplicateProof = await inject({
       method: 'POST',
       url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
       headers: partnerAuth(),
@@ -540,7 +555,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     expect(duplicateProof.statusCode).toBe(409);
     expect(duplicateProof.json().error).toBe('ALREADY_PROOF_SUBMITTED');
 
-    const proofFetch = await app.inject({
+    const proofFetch = await inject({
       method: 'GET',
       url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
       headers: partnerAuth(),
@@ -589,7 +604,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     );
     expect(counts.rows[0]).toEqual({ shipments: 1, deliveries: 1 });
 
-    const publicFinal = await app.inject({
+    const publicFinal = await inject({
       method: 'GET',
       url: `/api/v1/public/tracking/${accepted.trackingCode}`,
     });
@@ -598,7 +613,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     const timeline = publicFinal.json().timeline as Array<{ toState: string | null }>;
     expect(timeline[timeline.length - 1]?.toState).toBe('DELIVERED');
 
-    const deliveredList = await app.inject({
+    const deliveredList = await inject({
       method: 'GET',
       url: '/api/v1/shipments?status=DELIVERED',
       headers: partnerAuth(),
@@ -607,31 +622,32 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     const shipmentsList = deliveredList.json().shipments as Array<{ trackingCode: string }>;
     expect(shipmentsList.some((row) => row.trackingCode === accepted.trackingCode)).toBe(true);
 
-    const otherQuote = await app.inject({
+    const otherQuote = await inject({
       method: 'GET',
       url: `/api/v1/quotes/${quote.id}`,
       headers: otherPartnerAuth(),
     });
     expect(otherQuote.statusCode).toBe(404);
 
-    const otherShipment = await app.inject({
+    const otherShipment = await inject({
       method: 'GET',
       url: `/api/v1/shipments/${accepted.shipmentId}`,
       headers: otherPartnerAuth(),
     });
     expect(otherShipment.statusCode).toBe(404);
 
-    const unauthenticated = await app.inject({
+    const unauthenticated = await inject({
       method: 'GET',
       url: `/api/v1/shipments/${accepted.shipmentId}`,
     });
     expect(unauthenticated.statusCode).toBe(401);
     expect(unauthenticated.json().error).toBe('UNAUTHENTICATED');
 
-    const customerDispatch = await app.inject({
+    const customerDispatch = await inject({
       method: 'POST',
       url: `/dispatch/deliveries/${accepted.deliveryId}/search`,
       headers: tokenAuth(customerToken),
+      payload: '{}',
     });
     expect(customerDispatch.statusCode).toBe(403);
   });
@@ -642,7 +658,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       `UPDATE quotes SET expires_at = now() - interval '1 minute' WHERE id = $1`,
       [quote.id],
     );
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/api/v1/quotes/${quote.id}/accept`,
       headers: partnerAuth(),
@@ -668,7 +684,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   it('rejects duplicate acceptance and keeps one shipment/delivery per quote', async () => {
     const quote = await createQuote();
     const first = await acceptQuote(quote.id);
-    const second = await app.inject({
+    const second = await inject({
       method: 'POST',
       url: `/api/v1/quotes/${quote.id}/accept`,
       headers: partnerAuth(),
@@ -692,7 +708,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     await setRiderAvailability(riderOneToken, true);
     await acceptJob(delivery.deliveryId, riderOneToken);
 
-    const invalid = await app.inject({
+    const invalid = await inject({
       method: 'POST',
       url: `/rider/deliveries/${delivery.deliveryId}/state`,
       headers: tokenAuth(riderOneToken),
@@ -702,7 +718,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     expect(invalid.json().error).toBe('INVALID_DELIVERY_STATE');
 
     await setDeliveryState(delivery.deliveryId, riderOneToken, 'RIDER_EN_ROUTE_TO_PICKUP');
-    const forbiddenFailure = await app.inject({
+    const forbiddenFailure = await inject({
       method: 'POST',
       url: `/rider/deliveries/${delivery.deliveryId}/state`,
       headers: tokenAuth(riderOneToken),
@@ -722,10 +738,11 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     const delivery = await createAcceptedDelivery();
     await startRiderSearch(delivery.deliveryId);
     await setRiderAvailability(riderTwoToken, false);
-    const unavailable = await app.inject({
+    const unavailable = await inject({
       method: 'POST',
       url: `/rider/jobs/${delivery.deliveryId}/accept`,
       headers: tokenAuth(riderTwoToken),
+      payload: '{}',
     });
     expect(unavailable.statusCode).toBe(409);
     expect(unavailable.json().error).toBe('RIDER_UNAVAILABLE');
@@ -734,10 +751,11 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     await setRiderAvailability(riderOneToken, true);
     await acceptJob(delivery.deliveryId, riderOneToken);
 
-    const taken = await app.inject({
+    const taken = await inject({
       method: 'POST',
       url: `/rider/jobs/${delivery.deliveryId}/accept`,
       headers: tokenAuth(riderTwoToken),
+      payload: '{}',
     });
     expect(taken.statusCode).toBe(409);
     expect(taken.json().error).toBe('JOB_UNAVAILABLE');
@@ -800,7 +818,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       await setDeliveryState(delivery.deliveryId, riderOneToken, state);
     }
 
-    const res = await app.inject({
+    const res = await inject({
       method: 'POST',
       url: `/api/v1/shipments/${delivery.shipmentId}/events`,
       headers: partnerAuth(),
@@ -819,5 +837,147 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       [delivery.deliveryId],
     );
     expect(state.rows[0]!.state).toBe('DELIVERED');
+  });
+  it('dispatcher assigns a delivery to an available rider and rejects unavailable riders', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+
+    await setRiderAvailability(riderOneToken, false);
+    const unavailableRes = await inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${delivery.deliveryId}/assign`,
+      headers: tokenAuth(dispatcherToken),
+      payload: JSON.stringify({ riderId: riderOneId }),
+    });
+    expect(unavailableRes.statusCode).toBe(409);
+    expect(unavailableRes.json().error).toBe('RIDER_UNAVAILABLE');
+
+    await setRiderAvailability(riderTwoToken, true);
+    const assignRes = await inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${delivery.deliveryId}/assign`,
+      headers: tokenAuth(dispatcherToken),
+      payload: JSON.stringify({ riderId: riderTwoId }),
+    });
+    expect(assignRes.statusCode).toBe(200);
+    expect(assignRes.json()).toMatchObject({
+      deliveryId: delivery.deliveryId,
+      riderId: riderTwoId,
+      state: 'RIDER_ASSIGNED',
+    });
+
+    const dbRow = await pool.query<{ state: string; currentRiderId: string; available: boolean }>(
+      `SELECT d.state, d.current_rider_id AS "currentRiderId", rp.available
+       FROM deliveries d JOIN rider_profiles rp ON rp.user_id = $2
+       WHERE d.id = $1`,
+      [delivery.deliveryId, riderTwoId],
+    );
+    expect(dbRow.rows[0]).toEqual({
+      state: 'RIDER_ASSIGNED',
+      currentRiderId: riderTwoId,
+      available: false,
+    });
+
+    const second = await createAcceptedDelivery();
+    await startRiderSearch(second.deliveryId);
+    const busyRes = await inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${second.deliveryId}/assign`,
+      headers: tokenAuth(dispatcherToken),
+      payload: JSON.stringify({ riderId: riderTwoId }),
+    });
+    expect(busyRes.statusCode).toBe(409);
+    expect(busyRes.json().error).toBe('RIDER_UNAVAILABLE');
+
+    const third = await createAcceptedDelivery();
+    const invalidStateRes = await inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${third.deliveryId}/assign`,
+      headers: tokenAuth(dispatcherToken),
+      payload: JSON.stringify({ riderId: riderOneId }),
+    });
+    expect(invalidStateRes.statusCode).toBe(409);
+    expect(invalidStateRes.json().error).toBe('INVALID_DELIVERY_STATE');
+  });
+
+  it('admin deactivates riders and blocks deactivation while delivery is active', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+
+    const blocked = await inject({
+      method: 'PATCH',
+      url: `/admin/riders/${riderOneId}`,
+      headers: tokenAuth(adminToken),
+      payload: JSON.stringify({ isActive: false }),
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error).toBe('RIDER_HAS_ACTIVE_DELIVERY');
+
+    const okDeactivate = await inject({
+      method: 'PATCH',
+      url: `/admin/riders/${riderTwoId}`,
+      headers: tokenAuth(adminToken),
+      payload: JSON.stringify({ isActive: false }),
+    });
+    expect(okDeactivate.statusCode).toBe(200);
+    expect(okDeactivate.json().rider).toMatchObject({
+      id: riderTwoId,
+      isActive: false,
+      available: false,
+    });
+
+    const deactivated = await inject({
+      method: 'GET',
+      url: '/auth/me',
+      headers: tokenAuth(riderTwoToken),
+    });
+    expect(deactivated.statusCode).toBe(401);
+    expect(deactivated.json().error).toBe('UNAUTHENTICATED');
+  });
+
+  it('partner API can fail an in-transit delivery', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+    for (const state of [
+      'RIDER_EN_ROUTE_TO_PICKUP',
+      'RIDER_ARRIVED_AT_PICKUP',
+      'PARCEL_PICKED_UP',
+      'IN_TRANSIT',
+    ]) {
+      await setDeliveryState(delivery.deliveryId, riderOneToken, state);
+    }
+
+    const failed = await inject({
+      method: 'POST',
+      url: `/api/v1/shipments/${delivery.shipmentId}/events`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({ state: 'FAILED', details: { reason: 'recipient unavailable' } }),
+    });
+    expect(failed.statusCode).toBe(200);
+    expect(failed.json()).toMatchObject({
+      state: 'FAILED',
+      previousState: 'IN_TRANSIT',
+    });
+
+    const stateRow = await pool.query<{ state: string }>(
+      'SELECT state FROM deliveries WHERE id = $1',
+      [delivery.deliveryId],
+    );
+    expect(stateRow.rows[0]!.state).toBe('FAILED');
+
+    const eventRow = await pool.query<{ eventType: string; toState: string }>(
+      `SELECT event_type AS "eventType", to_state AS "toState"
+       FROM delivery_events WHERE delivery_id = $1
+       ORDER BY recorded_at DESC LIMIT 1`,
+      [delivery.deliveryId],
+    );
+    expect(eventRow.rows[0]).toEqual({
+      eventType: 'PARTNER_STATE_UPDATE',
+      toState: 'FAILED',
+    });
   });
 });
