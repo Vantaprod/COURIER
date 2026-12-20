@@ -17,6 +17,7 @@
     "bootstrap-admin": "npm --prefix apps/api run bootstrap-admin",
     "test:web": "npm --prefix apps/web test",
     "test:mobile": "npm --prefix apps/mobile test",
-    "lint:mobile": "npm --prefix apps/mobile run lint"
+    "lint:mobile": "npm --prefix apps/mobile run lint",
+    "test:api:integration": "npm --prefix apps/api run test:integration"
   }
 }

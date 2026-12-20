@@ -1,0 +1,823 @@
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { pool } from '../../src/db.js';
+import { buildServer } from '../../src/server.js';
+import { apiV1Plugin, generateApiKey } from '../../src/api-v1.js';
+import { calculateQuote } from '../../src/domain/pricing.js';
+import type { MapsProvider } from '../../src/maps/provider.js';
+import type { Role } from '../../src/types.js';
+import { integrationDb } from './guard.js';
+
+const fakeMaps: MapsProvider = {
+  async geocode(address: string) {
+    const destination = address.toLowerCase().includes('ikeja');
+    return {
+      latitude: destination ? 6.6 : 6.5,
+      longitude: destination ? 3.5 : 3.4,
+      formattedAddress: address,
+      providerPlaceId: destination ? 'it-place-dest' : 'it-place-pickup',
+    };
+  },
+  async route() {
+    return { distanceMeters: 25_000, durationSeconds: 1_800, encodedPolyline: 'it-polyline' };
+  },
+};
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against PostgreSQL/PostGIS', () => {
+  let app!: FastifyInstance;
+  let runId!: string;
+  let partnerId!: string;
+  let partnerKey!: { fullKey: string; prefix: string; hash: string };
+  let otherPartnerId!: string;
+  let otherPartnerKey!: { fullKey: string; prefix: string; hash: string };
+  let dispatcherId!: string;
+  let riderOneId!: string;
+  let riderTwoId!: string;
+  let customerId!: string;
+  let dispatcherToken!: string;
+  let riderOneToken!: string;
+  let riderTwoToken!: string;
+  let customerToken!: string;
+
+  const trackedDeliveryIds: string[] = [];
+  const trackedShipmentIds: string[] = [];
+  const trackedQuoteIds: string[] = [];
+
+  const jsonHeaders = (authorization?: string) => ({
+    ...(authorization ? { Authorization: authorization } : {}),
+    'Content-Type': 'application/json',
+  });
+  const partnerAuth = () => jsonHeaders(`Bearer ${partnerKey.fullKey}`);
+  const otherPartnerAuth = () => jsonHeaders(`Bearer ${otherPartnerKey.fullKey}`);
+  const tokenAuth = (token: string) => jsonHeaders(`Bearer ${token}`);
+
+  async function insertUser(role: Role, label: string): Promise<string> {
+    const email = `it-${role.toLowerCase()}-${runId}@it.courier.test`;
+    const res = await pool.query<{ id: string }>(
+      `INSERT INTO app_users (email, password_hash, full_name, role)
+       VALUES ($1, 'not-used-in-integration', $2, $3::courier_role)
+       RETURNING id`,
+      [email, label, role],
+    );
+    return res.rows[0]!.id;
+  }
+
+  async function insertPartner(label: string) {
+    const partner = await pool.query<{ id: string }>(
+      `INSERT INTO partners (name, email, status)
+       VALUES ($1, $2, 'SANDBOX') RETURNING id`,
+      [`it-${label}-${runId}`, `it-${label}-${runId}@it.courier.test`],
+    );
+    const id = partner.rows[0]!.id;
+    const key = generateApiKey('test');
+    await pool.query(
+      `INSERT INTO partner_api_keys (partner_id, name, key_prefix, key_hash, environment)
+       VALUES ($1, 'it-key', $2, $3, 'test')`,
+      [id, key.prefix, key.hash],
+    );
+    return { id, key };
+  }
+
+  async function createQuote() {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/quotes',
+      headers: partnerAuth(),
+      payload: JSON.stringify({
+        pickupAddress: 'Victoria Island, Lagos',
+        destinationAddress: 'Ikeja, Lagos',
+        weightKg: 5,
+        size: 'M',
+      }),
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as { id: string; breakdown: { totalMinor: number } };
+    trackedQuoteIds.push(body.id);
+    return body;
+  }
+
+  async function acceptQuote(quoteId: string) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/quotes/${quoteId}/accept`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({ externalOrderReference: `IT-${runId}` }),
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as {
+      quoteId: string;
+      deliveryId: string;
+      shipmentId: string;
+      trackingCode: string;
+      state: string;
+    };
+    trackedDeliveryIds.push(body.deliveryId);
+    trackedShipmentIds.push(body.shipmentId);
+    return body;
+  }
+
+  async function createAcceptedDelivery() {
+    const quote = await createQuote();
+    const accepted = await acceptQuote(quote.id);
+    return { quoteId: quote.id, ...accepted };
+  }
+
+  async function startRiderSearch(deliveryId: string) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${deliveryId}/search`,
+      headers: tokenAuth(dispatcherToken),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json() as { deliveryId: string; state: string };
+  }
+
+  async function setRiderAvailability(token: string, available: boolean) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/rider/availability',
+      headers: tokenAuth(token),
+      payload: JSON.stringify({ available }),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  }
+
+  async function acceptJob(deliveryId: string, token: string) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/rider/jobs/${deliveryId}/accept`,
+      headers: tokenAuth(token),
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json() as { assignmentId: string };
+  }
+
+  async function setDeliveryState(deliveryId: string, token: string, state: string) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${deliveryId}/state`,
+      headers: tokenAuth(token),
+      payload: JSON.stringify({ state }),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  }
+
+  async function setSharing(deliveryId: string, token: string, enabled: boolean) {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${deliveryId}/location-sharing`,
+      headers: tokenAuth(token),
+      payload: JSON.stringify({ enabled }),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  }
+
+  async function sendLocation(
+    token: string,
+    deliveryId: string,
+    eventId: string,
+    recordedAt: Date,
+    overrides: Record<string, unknown> = {},
+  ) {
+    return app.inject({
+      method: 'POST',
+      url: '/rider/locations',
+      headers: tokenAuth(token),
+      payload: JSON.stringify({
+        eventId,
+        scope: 'DELIVERY',
+        deliveryId,
+        latitude: 6.5,
+        longitude: 3.4,
+        accuracyMeters: 10,
+        recordedAt: recordedAt.toISOString(),
+        ...overrides,
+      }),
+    });
+  }
+
+  async function cleanupTracked() {
+    if (trackedDeliveryIds.length > 0) {
+      const ids = [...trackedDeliveryIds];
+      await pool.query('DELETE FROM proof_of_delivery WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM proof_uploads WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM rider_locations WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM tracking_sessions WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM parcel_handovers WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM delivery_events WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM delivery_assignments WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      await pool.query('DELETE FROM deliveries WHERE id = ANY($1::uuid[])', [ids]);
+    }
+    if (trackedQuoteIds.length > 0) {
+      await pool.query('DELETE FROM quotes WHERE id = ANY($1::uuid[])', [[...trackedQuoteIds]]);
+    }
+    if (trackedShipmentIds.length > 0) {
+      await pool.query('DELETE FROM shipments WHERE id = ANY($1::uuid[])', [[...trackedShipmentIds]]);
+    }
+    trackedDeliveryIds.length = 0;
+    trackedShipmentIds.length = 0;
+    trackedQuoteIds.length = 0;
+    await pool.query('UPDATE rider_profiles SET available = true WHERE user_id = ANY($1::uuid[])', [
+      [riderOneId, riderTwoId],
+    ]);
+  }
+
+  async function cleanupAll() {
+    const partnerIds = [partnerId, otherPartnerId].filter(Boolean);
+    const userIds = [dispatcherId, riderOneId, riderTwoId, customerId].filter(Boolean);
+    if (partnerIds.length > 0) {
+      await pool.query(
+        `DELETE FROM proof_of_delivery WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM proof_uploads WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM rider_locations WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM tracking_sessions WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM parcel_handovers WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM delivery_events WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM delivery_assignments WHERE delivery_id IN (
+           SELECT d.id FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query(
+        `DELETE FROM deliveries WHERE shipment_id IN (SELECT id FROM shipments WHERE partner_id = ANY($1::uuid[]))`,
+        [partnerIds],
+      );
+      await pool.query('DELETE FROM quotes WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query('DELETE FROM shipments WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query(
+        `DELETE FROM webhook_deliveries WHERE subscription_id IN (
+           SELECT id FROM webhook_subscriptions WHERE partner_id = ANY($1::uuid[])
+         )`,
+        [partnerIds],
+      );
+      await pool.query('DELETE FROM webhook_subscriptions WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query('DELETE FROM idempotency_keys WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query('DELETE FROM api_usage_logs WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query('DELETE FROM partner_api_keys WHERE partner_id = ANY($1::uuid[])', [partnerIds]);
+      await pool.query('DELETE FROM partners WHERE id = ANY($1::uuid[])', [partnerIds]);
+    }
+    if (userIds.length > 0) {
+      await pool.query('DELETE FROM rider_locations WHERE rider_id = ANY($1::uuid[])', [userIds]);
+      await pool.query('DELETE FROM refresh_sessions WHERE user_id = ANY($1::uuid[])', [userIds]);
+      await pool.query('DELETE FROM rider_profiles WHERE user_id = ANY($1::uuid[])', [userIds]);
+      await pool.query('DELETE FROM app_users WHERE id = ANY($1::uuid[])', [userIds]);
+    }
+  }
+
+  beforeAll(async () => {
+    runId = randomUUID().slice(0, 8);
+    const built = await buildServer();
+    app = built.app;
+    await app.register(apiV1Plugin, { prefix: '/api/v1', maps: fakeMaps });
+    await app.ready();
+
+    const primary = await insertPartner('primary');
+    partnerId = primary.id;
+    partnerKey = primary.key;
+    const secondary = await insertPartner('secondary');
+    otherPartnerId = secondary.id;
+    otherPartnerKey = secondary.key;
+
+    dispatcherId = await insertUser('DISPATCHER', 'IT Dispatcher');
+    riderOneId = await insertUser('RIDER', 'IT Rider One');
+    riderTwoId = await insertUser('RIDER', 'IT Rider Two');
+    customerId = await insertUser('CUSTOMER', 'IT Customer');
+
+    await pool.query(
+      `INSERT INTO rider_profiles (user_id, public_name, vehicle_label, available)
+       VALUES ($1, 'RiderOne', 'Bike', true), ($2, 'RiderTwo', 'Bike', true)`,
+      [riderOneId, riderTwoId],
+    );
+
+    dispatcherToken = app.jwt.sign({ sub: dispatcherId, role: 'DISPATCHER' });
+    riderOneToken = app.jwt.sign({ sub: riderOneId, role: 'RIDER' });
+    riderTwoToken = app.jwt.sign({ sub: riderTwoId, role: 'RIDER' });
+    customerToken = app.jwt.sign({ sub: customerId, role: 'CUSTOMER' });
+  });
+
+  afterEach(async () => {
+    await cleanupTracked();
+  });
+
+  afterAll(async () => {
+    try {
+      await cleanupAll();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('completes quote -> accept -> dispatch -> pickup -> tracking -> proof -> DELIVERED with consistent integrity', async () => {
+    const quote = await createQuote();
+    const pricing = calculateQuote({ distanceMeters: 25_000, weightKg: 5, size: 'M' });
+    expect(quote.breakdown.totalMinor).toBe(pricing.totalMinor);
+
+    const quoteGet = await app.inject({
+      method: 'GET',
+      url: `/api/v1/quotes/${quote.id}`,
+      headers: partnerAuth(),
+    });
+    expect(quoteGet.statusCode).toBe(200);
+
+    const accepted = await acceptQuote(quote.id);
+    expect(accepted.state).toBe('CREATED');
+    expect(accepted.trackingCode).toMatch(/^CR-/);
+
+    const persisted = await pool.query<{
+      partnerId: string;
+      state: string;
+      acceptedShipmentId: string;
+    }>(
+      `SELECT s.partner_id AS "partnerId", d.state, q.accepted_shipment_id AS "acceptedShipmentId"
+       FROM shipments s
+       JOIN deliveries d ON d.shipment_id = s.id
+       JOIN quotes q ON q.id = $3
+       WHERE s.id = $1 AND d.id = $2`,
+      [accepted.shipmentId, accepted.deliveryId, quote.id],
+    );
+    expect(persisted.rows[0]).toMatchObject({
+      partnerId,
+      state: 'CREATED',
+      acceptedShipmentId: accepted.shipmentId,
+    });
+
+    await startRiderSearch(accepted.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(accepted.deliveryId, riderOneToken);
+
+    const activeAssignments = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM delivery_assignments
+       WHERE delivery_id = $1 AND ended_at IS NULL`,
+      [accepted.deliveryId],
+    );
+    expect(activeAssignments.rows[0]!.count).toBe(1);
+
+    await setRiderAvailability(riderTwoToken, true);
+    const riderTwoAccept = await app.inject({
+      method: 'POST',
+      url: `/rider/jobs/${accepted.deliveryId}/accept`,
+      headers: tokenAuth(riderTwoToken),
+    });
+    expect(riderTwoAccept.statusCode).toBe(409);
+    expect(riderTwoAccept.json().error).toBe('JOB_UNAVAILABLE');
+
+    const riderTwoState = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${accepted.deliveryId}/state`,
+      headers: tokenAuth(riderTwoToken),
+      payload: JSON.stringify({ state: 'RIDER_EN_ROUTE_TO_PICKUP' }),
+    });
+    expect(riderTwoState.statusCode).toBe(404);
+
+    const sharingBeforeEnRoute = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${accepted.deliveryId}/location-sharing`,
+      headers: tokenAuth(riderOneToken),
+      payload: JSON.stringify({ enabled: true }),
+    });
+    expect(sharingBeforeEnRoute.statusCode).toBe(409);
+    expect(sharingBeforeEnRoute.json().error).toBe('DELIVERY_NOT_ACTIVE');
+
+    await setDeliveryState(accepted.deliveryId, riderOneToken, 'RIDER_EN_ROUTE_TO_PICKUP');
+
+    const deniedLocation = await sendLocation(
+      riderOneToken,
+      accepted.deliveryId,
+      randomUUID(),
+      new Date(Date.now() - 8_000),
+    );
+    expect(deniedLocation.statusCode).toBe(403);
+    expect(deniedLocation.json().error).toBe('LOCATION_SHARING_NOT_AUTHORIZED');
+
+    await sleep(1_100);
+    await setSharing(accepted.deliveryId, riderOneToken, true);
+
+    const firstLocationId = randomUUID();
+    const secondLocationId = randomUUID();
+    const base = Date.now();
+    const firstLocation = await sendLocation(
+      riderOneToken,
+      accepted.deliveryId,
+      firstLocationId,
+      new Date(base - 5_000),
+    );
+    expect(firstLocation.statusCode).toBe(202);
+
+    const secondLocation = await sendLocation(
+      riderOneToken,
+      accepted.deliveryId,
+      secondLocationId,
+      new Date(base - 3_500),
+    );
+    expect(secondLocation.statusCode).toBe(202);
+
+    await sleep(1_100);
+    const exactRetry = await sendLocation(
+      riderOneToken,
+      accepted.deliveryId,
+      secondLocationId,
+      new Date(base - 3_500),
+    );
+    expect(exactRetry.statusCode).toBe(422);
+    expect(exactRetry.json().error).toBe('INVALID_LOCATION_EVENT');
+
+    const dedupeRetry = await sendLocation(
+      riderOneToken,
+      accepted.deliveryId,
+      firstLocationId,
+      new Date(base - 2_000),
+    );
+    expect(dedupeRetry.statusCode).toBe(202);
+    expect(dedupeRetry.json()).toMatchObject({ accepted: true, duplicate: true });
+
+    const locationCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM rider_locations WHERE delivery_id = $1',
+      [accepted.deliveryId],
+    );
+    expect(locationCount.rows[0]!.count).toBe(2);
+
+    await setDeliveryState(accepted.deliveryId, riderOneToken, 'RIDER_ARRIVED_AT_PICKUP');
+    await setDeliveryState(accepted.deliveryId, riderOneToken, 'PARCEL_PICKED_UP');
+    await setDeliveryState(accepted.deliveryId, riderOneToken, 'IN_TRANSIT');
+
+    const publicDuringTransit = await app.inject({
+      method: 'GET',
+      url: `/api/v1/public/tracking/${accepted.trackingCode}`,
+    });
+    expect(publicDuringTransit.statusCode).toBe(200);
+    expect(publicDuringTransit.json().state).toBe('IN_TRANSIT');
+
+    const internalTracking = await app.inject({
+      method: 'GET',
+      url: `/tracking/${accepted.trackingCode}`,
+      headers: tokenAuth(dispatcherToken),
+    });
+    expect(internalTracking.statusCode).toBe(200);
+    const trackingBody = internalTracking.json();
+    expect(trackingBody.location).toBeTruthy();
+    expect(trackingBody.location.latitude).toBeCloseTo(6.5, 5);
+    expect(trackingBody.location.longitude).toBeCloseTo(3.4, 5);
+    expect(trackingBody.rider).toMatchObject({ publicName: 'RiderOne' });
+    expect(trackingBody.trackingActive).toBe(true);
+
+    await setDeliveryState(accepted.deliveryId, riderOneToken, 'RIDER_ARRIVED_AT_DESTINATION');
+
+    const prematureDelivery = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${accepted.deliveryId}/state`,
+      headers: tokenAuth(riderOneToken),
+      payload: JSON.stringify({ state: 'DELIVERED' }),
+    });
+    expect(prematureDelivery.statusCode).toBe(409);
+    expect(prematureDelivery.json().error).toBe('PROOF_REQUIRED');
+
+    const proofResponse = await app.inject({
+      method: 'POST',
+      url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({
+        recipientName: 'IT Recipient',
+        recipientPin: '1234',
+        latitude: 6.6,
+        longitude: 3.5,
+        notes: 'Delivered during integration test',
+        photoUrl: 'https://example.test/proof.jpg',
+      }),
+    });
+    expect(proofResponse.statusCode).toBe(201);
+    const proofBody = proofResponse.json();
+    expect(proofBody).toMatchObject({ state: 'DELIVERED', confirmationMethod: 'PIN_AND_PHOTO' });
+
+    const duplicateProof = await app.inject({
+      method: 'POST',
+      url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({ recipientName: 'IT Recipient' }),
+    });
+    expect(duplicateProof.statusCode).toBe(409);
+    expect(duplicateProof.json().error).toBe('ALREADY_PROOF_SUBMITTED');
+
+    const proofFetch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/shipments/${accepted.shipmentId}/proof-of-delivery`,
+      headers: partnerAuth(),
+    });
+    expect(proofFetch.statusCode).toBe(200);
+    expect(proofFetch.json().proofId).toBe(proofBody.proofId);
+
+    const finalState = await pool.query<{
+      state: string;
+      currentRiderId: string | null;
+      activeAssignments: number;
+      riderAvailable: boolean;
+    }>(
+      `SELECT d.state, d.current_rider_id AS "currentRiderId",
+              (SELECT count(*)::int FROM delivery_assignments a
+                WHERE a.delivery_id = d.id AND a.ended_at IS NULL) AS "activeAssignments",
+              (SELECT available FROM rider_profiles WHERE user_id = $2) AS "riderAvailable"
+       FROM deliveries d WHERE d.id = $1`,
+      [accepted.deliveryId, riderOneId],
+    );
+    expect(finalState.rows[0]).toMatchObject({
+      state: 'DELIVERED',
+      currentRiderId: null,
+      activeAssignments: 0,
+      riderAvailable: true,
+    });
+
+    const finalEvent = await pool.query<{ eventType: string; fromState: string; toState: string }>(
+      `SELECT event_type AS "eventType", from_state AS "fromState", to_state AS "toState"
+       FROM delivery_events WHERE delivery_id = $1
+       ORDER BY recorded_at DESC LIMIT 1`,
+      [accepted.deliveryId],
+    );
+    expect(finalEvent.rows[0]).toMatchObject({
+      eventType: 'PROOF_SUBMITTED',
+      fromState: 'RIDER_ARRIVED_AT_DESTINATION',
+      toState: 'DELIVERED',
+    });
+
+    const counts = await pool.query<{ shipments: number; deliveries: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM shipments WHERE partner_id = $1) AS shipments,
+         (SELECT count(*)::int FROM deliveries d JOIN shipments s ON s.id = d.shipment_id
+           WHERE s.id = $2) AS deliveries`,
+      [partnerId, accepted.shipmentId],
+    );
+    expect(counts.rows[0]).toEqual({ shipments: 1, deliveries: 1 });
+
+    const publicFinal = await app.inject({
+      method: 'GET',
+      url: `/api/v1/public/tracking/${accepted.trackingCode}`,
+    });
+    expect(publicFinal.statusCode).toBe(200);
+    expect(publicFinal.json().state).toBe('DELIVERED');
+    const timeline = publicFinal.json().timeline as Array<{ toState: string | null }>;
+    expect(timeline[timeline.length - 1]?.toState).toBe('DELIVERED');
+
+    const deliveredList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/shipments?status=DELIVERED',
+      headers: partnerAuth(),
+    });
+    expect(deliveredList.statusCode).toBe(200);
+    const shipmentsList = deliveredList.json().shipments as Array<{ trackingCode: string }>;
+    expect(shipmentsList.some((row) => row.trackingCode === accepted.trackingCode)).toBe(true);
+
+    const otherQuote = await app.inject({
+      method: 'GET',
+      url: `/api/v1/quotes/${quote.id}`,
+      headers: otherPartnerAuth(),
+    });
+    expect(otherQuote.statusCode).toBe(404);
+
+    const otherShipment = await app.inject({
+      method: 'GET',
+      url: `/api/v1/shipments/${accepted.shipmentId}`,
+      headers: otherPartnerAuth(),
+    });
+    expect(otherShipment.statusCode).toBe(404);
+
+    const unauthenticated = await app.inject({
+      method: 'GET',
+      url: `/api/v1/shipments/${accepted.shipmentId}`,
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(unauthenticated.json().error).toBe('UNAUTHENTICATED');
+
+    const customerDispatch = await app.inject({
+      method: 'POST',
+      url: `/dispatch/deliveries/${accepted.deliveryId}/search`,
+      headers: tokenAuth(customerToken),
+    });
+    expect(customerDispatch.statusCode).toBe(403);
+  });
+
+  it('rejects expired quotes at acceptance and leaves no shipment', async () => {
+    const quote = await createQuote();
+    await pool.query(
+      `UPDATE quotes SET expires_at = now() - interval '1 minute' WHERE id = $1`,
+      [quote.id],
+    );
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/quotes/${quote.id}/accept`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({}),
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('QUOTE_EXPIRED');
+
+    const persisted = await pool.query<{ acceptedAt: Date | null; acceptedShipmentId: string | null }>(
+      `SELECT accepted_at AS "acceptedAt", accepted_shipment_id AS "acceptedShipmentId"
+       FROM quotes WHERE id = $1`,
+      [quote.id],
+    );
+    expect(persisted.rows[0]).toEqual({ acceptedAt: null, acceptedShipmentId: null });
+
+    const shipmentCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM shipments WHERE partner_id = $1',
+      [partnerId],
+    );
+    expect(shipmentCount.rows[0]!.count).toBe(0);
+  });
+
+  it('rejects duplicate acceptance and keeps one shipment/delivery per quote', async () => {
+    const quote = await createQuote();
+    const first = await acceptQuote(quote.id);
+    const second = await app.inject({
+      method: 'POST',
+      url: `/api/v1/quotes/${quote.id}/accept`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({}),
+    });
+    expect(second.statusCode).toBe(409);
+    expect(second.json().error).toBe('ALREADY_ACCEPTED');
+
+    const counts = await pool.query<{ shipments: number; deliveries: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM shipments WHERE partner_id = $1) AS shipments,
+         (SELECT count(*)::int FROM deliveries WHERE shipment_id = $2) AS deliveries`,
+      [partnerId, first.shipmentId],
+    );
+    expect(counts.rows[0]).toEqual({ shipments: 1, deliveries: 1 });
+  });
+
+  it('rejects invalid transitions and forbids riders from operator-only exceptions', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+
+    const invalid = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${delivery.deliveryId}/state`,
+      headers: tokenAuth(riderOneToken),
+      payload: JSON.stringify({ state: 'PARCEL_PICKED_UP' }),
+    });
+    expect(invalid.statusCode).toBe(409);
+    expect(invalid.json().error).toBe('INVALID_DELIVERY_STATE');
+
+    await setDeliveryState(delivery.deliveryId, riderOneToken, 'RIDER_EN_ROUTE_TO_PICKUP');
+    const forbiddenFailure = await app.inject({
+      method: 'POST',
+      url: `/rider/deliveries/${delivery.deliveryId}/state`,
+      headers: tokenAuth(riderOneToken),
+      payload: JSON.stringify({ state: 'FAILED' }),
+    });
+    expect(forbiddenFailure.statusCode).toBe(403);
+    expect(forbiddenFailure.json().error).toBe('OPERATOR_ACTION_REQUIRED');
+
+    const state = await pool.query<{ state: string }>(
+      'SELECT state FROM deliveries WHERE id = $1',
+      [delivery.deliveryId],
+    );
+    expect(state.rows[0]!.state).toBe('RIDER_EN_ROUTE_TO_PICKUP');
+  });
+
+  it('enforces rider availability and single active assignment', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderTwoToken, false);
+    const unavailable = await app.inject({
+      method: 'POST',
+      url: `/rider/jobs/${delivery.deliveryId}/accept`,
+      headers: tokenAuth(riderTwoToken),
+    });
+    expect(unavailable.statusCode).toBe(409);
+    expect(unavailable.json().error).toBe('RIDER_UNAVAILABLE');
+
+    await setRiderAvailability(riderTwoToken, true);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+
+    const taken = await app.inject({
+      method: 'POST',
+      url: `/rider/jobs/${delivery.deliveryId}/accept`,
+      headers: tokenAuth(riderTwoToken),
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toBe('JOB_UNAVAILABLE');
+
+    const active = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM delivery_assignments
+       WHERE delivery_id = $1 AND ended_at IS NULL`,
+      [delivery.deliveryId],
+    );
+    expect(active.rows[0]!.count).toBe(1);
+  });
+
+  it('rejects invalid GPS updates', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+    await setDeliveryState(delivery.deliveryId, riderOneToken, 'RIDER_EN_ROUTE_TO_PICKUP');
+    await setSharing(delivery.deliveryId, riderOneToken, true);
+
+    const inaccurate = await sendLocation(
+      riderOneToken,
+      delivery.deliveryId,
+      randomUUID(),
+      new Date(),
+      { accuracyMeters: 500 },
+    );
+    expect(inaccurate.statusCode).toBe(422);
+    expect(inaccurate.json().error).toBe('INVALID_LOCATION_EVENT');
+
+    const tooFast = await sendLocation(
+      riderOneToken,
+      delivery.deliveryId,
+      randomUUID(),
+      new Date(),
+      { speedMetersPerSecond: 90 },
+    );
+    expect(tooFast.statusCode).toBe(422);
+    expect(tooFast.json().error).toBe('INVALID_LOCATION_EVENT');
+
+    const count = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM rider_locations WHERE delivery_id = $1',
+      [delivery.deliveryId],
+    );
+    expect(count.rows[0]!.count).toBe(0);
+  });
+
+  it('documents that partner events can reach DELIVERED without a proof row', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+    for (const state of [
+      'RIDER_EN_ROUTE_TO_PICKUP',
+      'RIDER_ARRIVED_AT_PICKUP',
+      'PARCEL_PICKED_UP',
+      'IN_TRANSIT',
+      'RIDER_ARRIVED_AT_DESTINATION',
+    ]) {
+      await setDeliveryState(delivery.deliveryId, riderOneToken, state);
+    }
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/shipments/${delivery.shipmentId}/events`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({ state: 'DELIVERED' }),
+    });
+    expect(res.statusCode).toBe(200);
+
+    const proofCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM proof_of_delivery WHERE delivery_id = $1',
+      [delivery.deliveryId],
+    );
+    expect(proofCount.rows[0]!.count).toBe(0);
+
+    const state = await pool.query<{ state: string }>(
+      'SELECT state FROM deliveries WHERE id = $1',
+      [delivery.deliveryId],
+    );
+    expect(state.rows[0]!.state).toBe('DELIVERED');
+  });
+});

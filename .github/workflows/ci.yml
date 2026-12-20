@@ -72,6 +72,9 @@ jobs:
       - name: Verify schema
         working-directory: apps/api
         run: node scripts/verify-schema.mjs
+      - name: Run M4 end-to-end integration tests (real PostgreSQL + PostGIS)
+        working-directory: apps/api
+        run: npm run test:integration
       - name: Boot API and hit health, ready, and openapi endpoints
         working-directory: apps/api
         run: |
