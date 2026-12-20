@@ -55,7 +55,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   const tokenAuth = (token: string) => jsonHeaders(`Bearer ${token}`);
 
   async function insertUser(role: Role, label: string): Promise<string> {
-    const email = `it-${role.toLowerCase()}-${runId}@it.courier.test`;
+    const email = `it-${role.toLowerCase()}-${randomUUID()}@it.courier.test`;
     const res = await pool.query<{ id: string }>(
       `INSERT INTO app_users (email, password_hash, full_name, role)
        VALUES ($1, 'not-used-in-integration', $2, $3::courier_role)

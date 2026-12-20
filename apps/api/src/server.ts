@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import Fastify, {
   type FastifyReply,
@@ -1968,7 +1969,9 @@ async function start() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 }
 
-start().catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  start().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
