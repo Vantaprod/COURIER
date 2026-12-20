@@ -1907,7 +1907,7 @@ async function transitionDelivery(
     }
     await client.query(
       `UPDATE deliveries SET state = $2, updated_at = now(),
-         current_rider_id = CASE WHEN $2 IN ('DELIVERED', 'CANCELLED', 'RETURNED') THEN NULL
+         current_rider_id = CASE WHEN $2 IN ('DELIVERED'::delivery_state, 'CANCELLED'::delivery_state, 'RETURNED'::delivery_state) THEN NULL
                                  ELSE current_rider_id END
        WHERE id = $1`,
       [deliveryId, nextState],
