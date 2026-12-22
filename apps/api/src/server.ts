@@ -1906,7 +1906,7 @@ async function transitionDelivery(
       }
     }
     await client.query(
-      `UPDATE deliveries SET state = $2, updated_at = now(),
+      `UPDATE deliveries SET state = $2::delivery_state, updated_at = now(),
          current_rider_id = CASE WHEN $2 IN ('DELIVERED'::delivery_state, 'CANCELLED'::delivery_state, 'RETURNED'::delivery_state) THEN NULL
                                  ELSE current_rider_id END
        WHERE id = $1`,
@@ -1927,7 +1927,7 @@ async function transitionDelivery(
     await client.query(
       `INSERT INTO delivery_events (
          delivery_id, actor_id, event_type, from_state, to_state, details
-       ) VALUES ($1, $2, 'DELIVERY_STATE_CHANGED', $3, $4, $5::jsonb)`,
+       ) VALUES ($1, $2, 'DELIVERY_STATE_CHANGED', $3::delivery_state, $4::delivery_state, $5::jsonb)`,
       [deliveryId, actor.id, current, nextState, JSON.stringify(details)],
     );
     await client.query('COMMIT');
