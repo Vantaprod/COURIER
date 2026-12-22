@@ -1056,6 +1056,20 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
         });
       }
 
+      if (nextState === 'DELIVERED') {
+        const proof = await client.query(
+          'SELECT 1 FROM proof_of_delivery WHERE delivery_id = $1',
+          [row.deliveryId],
+        );
+        if (proof.rowCount === 0) {
+          await client.query('ROLLBACK');
+          return reply.code(409).send({
+            error: 'PROOF_REQUIRED',
+            message: 'A verified proof-of-delivery upload is required before completion.',
+          });
+        }
+      }
+
       await client.query(
         `UPDATE deliveries
          SET state = $1, updated_at = now(),

@@ -1601,7 +1601,7 @@ export const openApiDocument = {
             }
           },
           "409": {
-            "description": "Conflict",
+            "description": "Conflict (PROOF_REQUIRED when marking DELIVERED without proof-of-delivery)",
             "content": {
               "application/json": {
                 "schema": {

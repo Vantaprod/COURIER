@@ -124,6 +124,7 @@ export interface InstallOptions {
   apiKeyStore?: ApiKeyStore;
   quoteStore?: QuoteStore;
   adminRiderStore?: AdminRiderStore;
+  proofStore?: Set<string>;
 }
 
 export function installPoolMock(
@@ -139,6 +140,7 @@ export function installPoolMock(
   const webhookDeliveryStore: WebhookDeliveryStore = options?.webhookDeliveryStore ?? new Map();
   const apiKeyStore: ApiKeyStore = options?.apiKeyStore ?? new Map();
   const quoteStore: QuoteStore = options?.quoteStore ?? new Map();
+  const proofStore: Set<string> = options?.proofStore ?? new Set<string>();
   const adminRiderStore: AdminRiderStore = options?.adminRiderStore ?? new Map();
   if (responses.keyLookup) {
     apiKeyStore.set(TEST_KEY_ID, {
@@ -442,6 +444,12 @@ export function installPoolMock(
       const key = params?.[1] as string;
       store.delete(`${partnerId}:${key}`);
       return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('FROM proof_of_delivery') && sql.includes('WHERE delivery_id = $1')) {
+      const proofDeliveryId = params?.[0] as string;
+      return proofStore.has(proofDeliveryId)
+        ? { rows: [{ '?column?': 1 }], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
     }
     if (sql.includes('FROM delivery_events')) {
       return { rows: eventRows, rowCount: eventRows.length };

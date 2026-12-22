@@ -803,7 +803,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     expect(count.rows[0]!.count).toBe(0);
   });
 
-  it('documents that partner events can reach DELIVERED without a proof row', async () => {
+  it('rejects partner DELIVERED event without proof, then partner proof-of-delivery completes it', async () => {
     const delivery = await createAcceptedDelivery();
     await startRiderSearch(delivery.deliveryId);
     await setRiderAvailability(riderOneToken, true);
@@ -818,26 +818,53 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       await setDeliveryState(delivery.deliveryId, riderOneToken, state);
     }
 
-    const res = await inject({
+    const rejected = await inject({
       method: 'POST',
       url: `/api/v1/shipments/${delivery.shipmentId}/events`,
       headers: partnerAuth(),
       payload: JSON.stringify({ state: 'DELIVERED' }),
     });
-    expect(res.statusCode).toBe(200);
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json().error).toBe('PROOF_REQUIRED');
+
+    const stateAfterReject = await pool.query<{ state: string }>(
+      'SELECT state FROM deliveries WHERE id = $1',
+      [delivery.deliveryId],
+    );
+    expect(stateAfterReject.rows[0]!.state).toBe('RIDER_ARRIVED_AT_DESTINATION');
+
+    const eventsAfterReject = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM delivery_events
+       WHERE delivery_id = $1 AND event_type = 'PARTNER_STATE_UPDATE' AND to_state = 'DELIVERED'`,
+      [delivery.deliveryId],
+    );
+    expect(eventsAfterReject.rows[0]!.count).toBe(0);
+
+    const proof = await inject({
+      method: 'POST',
+      url: `/api/v1/shipments/${delivery.shipmentId}/proof-of-delivery`,
+      headers: partnerAuth(),
+      payload: JSON.stringify({
+        recipientName: 'IT Recipient',
+        notes: 'Partner-confirmed delivery',
+      }),
+    });
+    expect(proof.statusCode).toBe(201);
+    expect(proof.json()).toMatchObject({ state: 'DELIVERED', confirmationMethod: 'MANUAL' });
 
     const proofCount = await pool.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM proof_of_delivery WHERE delivery_id = $1',
       [delivery.deliveryId],
     );
-    expect(proofCount.rows[0]!.count).toBe(0);
+    expect(proofCount.rows[0]!.count).toBe(1);
 
-    const state = await pool.query<{ state: string }>(
+    const finalState = await pool.query<{ state: string }>(
       'SELECT state FROM deliveries WHERE id = $1',
       [delivery.deliveryId],
     );
-    expect(state.rows[0]!.state).toBe('DELIVERED');
+    expect(finalState.rows[0]!.state).toBe('DELIVERED');
   });
+
   it('dispatcher assigns a delivery to an available rider and rejects unavailable riders', async () => {
     const delivery = await createAcceptedDelivery();
     await startRiderSearch(delivery.deliveryId);
