@@ -1014,6 +1014,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       const signup = await inject({
         method: 'POST',
         url: '/api/v1/partners/signup',
+        headers: jsonHeaders(),
         payload: JSON.stringify({ name: 'IT Sandbox Partner', email }),
       });
       expect(signup.statusCode).toBe(201);
@@ -1026,6 +1027,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       const duplicate = await inject({
         method: 'POST',
         url: '/api/v1/partners/signup',
+        headers: jsonHeaders(),
         payload: JSON.stringify({ name: 'Duplicate Partner', email: email.toUpperCase() }),
       });
       expect(duplicate.statusCode).toBe(409);
