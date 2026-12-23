@@ -60,8 +60,8 @@ function extractApiKey(request: FastifyRequest): string | null {
 async function verifyApiKey(key: string): Promise<{ partner: Partner; keyId: string } | null> {
   if (!key || key.length < 8) return null;
   const prefix = key.slice(0, KEY_PREFIX_LENGTH);
-  const result = await pool.query<{ id: string; partner_id: string; key_hash: string }>(
-    `SELECT id, partner_id, key_hash FROM partner_api_keys
+  const result = await pool.query<{ id: string; partner_id: string; key_hash: string; environment: string }>(
+    `SELECT id, partner_id, key_hash, environment FROM partner_api_keys
      WHERE key_prefix = $1 AND revoked_at IS NULL
        AND (expires_at IS NULL OR expires_at > now())`,
     [prefix],
@@ -77,6 +77,7 @@ async function verifyApiKey(key: string): Promise<{ partner: Partner; keyId: str
       );
       const found = partner.rows[0];
       if (!found || found.status === 'SUSPENDED') return null;
+      if (row.environment === 'live' && found.status !== 'PRODUCTION') return null;
       return { partner: found, keyId: row.id };
     }
   }
@@ -223,6 +224,13 @@ export async function apiV1Plugin(app: FastifyInstance, opts: ApiV1Options) {
     const environment = body.data.environment ?? (partner.status === 'PRODUCTION' ? 'live' : 'test');
     const name = body.data.name ?? `Rotated key ${new Date().toISOString()}`;
     const expiresAt = body.data.expiresAt ? new Date(body.data.expiresAt) : null;
+
+    if (environment === 'live' && partner.status !== 'PRODUCTION') {
+      return reply.code(403).send({
+        error: 'PRODUCTION_APPROVAL_REQUIRED',
+        message: 'Live API keys require partner approval. Sandbox partners can only create test keys.',
+      });
+    }
 
     const { fullKey, prefix, hash } = generateApiKey(environment);
 

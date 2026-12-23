@@ -1,10 +1,13 @@
 ﻿"use client";
 
+import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { Footer, Header } from "./components";
 
 export default function Home() {
+  const router = useRouter();
   const [trackingNumber, setTrackingNumber] = useState("");
   const [trackingMessage, setTrackingMessage] = useState("");
 
@@ -14,7 +17,7 @@ export default function Home() {
       setTrackingMessage("Enter a tracking number to continue.");
       return;
     }
-    window.location.assign(`/track?number=${encodeURIComponent(trackingNumber.trim())}`);
+    router.push(`/track?number=${encodeURIComponent(trackingNumber.trim())}`);
   }
 
   return (
@@ -34,7 +37,7 @@ export default function Home() {
             </div>
           </div>
           <div className="hero-visual" aria-label="COURIER delivery van">
-            <img src="/courier-van.svg" alt="A white COURIER delivery van in a modern city" />
+            <Image src="/courier-van.svg" alt="A white COURIER delivery van in a modern city" fill unoptimized sizes="61vw" style={{ objectFit: "contain", objectPosition: "right bottom" }} />
           </div>
         </section>
 

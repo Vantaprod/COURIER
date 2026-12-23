@@ -6,6 +6,7 @@ import { POST as logoutPOST } from '../src/app/api/auth/logout/route';
 import { POST as registerPOST } from '../src/app/api/auth/register/route';
 import { GET as courierGET, POST as courierPOST } from '../src/app/api/courier/[...path]/route';
 import { GET as publicTrackingGET } from '../src/app/api/public-tracking/[code]/route';
+import { POST as partnerSignupPOST } from '../src/app/api/partners/signup/route';
 
 const cookieJar = vi.hoisted(() => new Map<string, string>());
 
@@ -413,5 +414,69 @@ describe('auth proxy routes', () => {
     expect(res.status).toBe(204);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(cookieCallsOf(res)).toHaveLength(2);
+  });
+});
+
+describe('partner signup proxy route', () => {
+  it('forwards the signup payload and returns the one-time key response', async () => {
+    const fetchMock = installFetch();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        partner: { id: 'p1', name: 'Acme', email: 'ops@acme.test', status: 'SANDBOX' },
+        apiKey: 'cr_test_abc',
+        keyPrefix: 'cr_test_abc',
+        environment: 'test',
+      }, 201),
+    );
+
+    const res = await partnerSignupPOST(
+      makeRequest('/api/partners/signup', {
+        method: 'POST',
+        body: '{"name":"Acme","email":"ops@acme.test"}',
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ apiKey: 'cr_test_abc', environment: 'test' });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(API_BASE + '/api/v1/partners/signup');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(init?.body).toBe('{"name":"Acme","email":"ops@acme.test"}');
+  });
+
+  it('passes duplicate email 409 through', async () => {
+    const fetchMock = installFetch();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: 'PARTNER_EMAIL_IN_USE', message: 'A partner already uses this email address.' }, 409),
+    );
+
+    const res = await partnerSignupPOST(
+      makeRequest('/api/partners/signup', {
+        method: 'POST',
+        body: '{"name":"Acme","email":"ops@acme.test"}',
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'PARTNER_EMAIL_IN_USE' });
+  });
+
+  it('returns 503 when the API is unreachable', async () => {
+    const fetchMock = installFetch();
+    fetchMock.mockRejectedValueOnce(new Error('down'));
+
+    const res = await partnerSignupPOST(
+      makeRequest('/api/partners/signup', {
+        method: 'POST',
+        body: '{}',
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'API_UNAVAILABLE' });
   });
 });

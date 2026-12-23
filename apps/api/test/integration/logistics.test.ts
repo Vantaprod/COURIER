@@ -1007,4 +1007,93 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       toState: 'FAILED',
     });
   });
+  it('registers sandbox partner with hashed key and requires admin approval for production keys', async () => {
+    let partnerId: string | null = null;
+    try {
+      const email = `it-partner-${randomUUID()}@it.courier.test`;
+      const signup = await inject({
+        method: 'POST',
+        url: '/api/v1/partners/signup',
+        payload: JSON.stringify({ name: 'IT Sandbox Partner', email }),
+      });
+      expect(signup.statusCode).toBe(201);
+      const body = signup.json();
+      partnerId = body.partner.id;
+      expect(body.partner.status).toBe('SANDBOX');
+      expect(body.apiKey).toMatch(/^cr_test_/);
+      expect(body.environment).toBe('test');
+
+      const duplicate = await inject({
+        method: 'POST',
+        url: '/api/v1/partners/signup',
+        payload: JSON.stringify({ name: 'Duplicate Partner', email: email.toUpperCase() }),
+      });
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json().error).toBe('PARTNER_EMAIL_IN_USE');
+
+      const keyRow = await pool.query<{ keyHash: string; keyPrefix: string; environment: string }>(
+        `SELECT key_hash AS "keyHash", key_prefix AS "keyPrefix", environment
+         FROM partner_api_keys WHERE partner_id = $1`,
+        [partnerId],
+      );
+      expect(keyRow.rows[0]).toMatchObject({
+        keyPrefix: body.apiKey.slice(0, 16),
+        environment: 'test',
+      });
+      expect(keyRow.rows[0]!.keyHash).not.toBe(body.apiKey);
+      expect(keyRow.rows[0]!.keyHash).toHaveLength(64);
+
+      const health = await inject({
+        method: 'GET',
+        url: '/api/v1/health',
+        headers: { Authorization: `Bearer ${body.apiKey}` },
+      });
+      expect(health.statusCode).toBe(200);
+
+      const liveBlocked = await inject({
+        method: 'POST',
+        url: '/api/v1/keys',
+        headers: {
+          Authorization: `Bearer ${body.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        payload: JSON.stringify({ environment: 'live' }),
+      });
+      expect(liveBlocked.statusCode).toBe(403);
+      expect(liveBlocked.json().error).toBe('PRODUCTION_APPROVAL_REQUIRED');
+
+      const approve = await inject({
+        method: 'POST',
+        url: `/admin/partners/${partnerId}/approve`,
+        headers: tokenAuth(adminToken),
+        payload: '{}',
+      });
+      expect(approve.statusCode).toBe(200);
+      expect(approve.json().partner.status).toBe('PRODUCTION');
+
+      const liveAllowed = await inject({
+        method: 'POST',
+        url: '/api/v1/keys',
+        headers: {
+          Authorization: `Bearer ${body.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        payload: JSON.stringify({ environment: 'live' }),
+      });
+      expect(liveAllowed.statusCode).toBe(201);
+      expect(liveAllowed.json().environment).toBe('live');
+      expect(liveAllowed.json().key).toMatch(/^cr_live_/);
+
+      const liveHealth = await inject({
+        method: 'GET',
+        url: '/api/v1/health',
+        headers: { Authorization: `Bearer ${liveAllowed.json().key}` },
+      });
+      expect(liveHealth.statusCode).toBe(200);
+    } finally {
+      if (partnerId) {
+        await pool.query('DELETE FROM partners WHERE id = $1', [partnerId]);
+      }
+    }
+  });
 });

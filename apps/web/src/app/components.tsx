@@ -18,6 +18,8 @@ export function Header() {
         <nav className="main-nav" aria-label="Main navigation">
           <Link href="/track">Track</Link>
           <Link href="/services">Services</Link>
+          <Link href="/partners">Partners</Link>
+          <Link href="/developers">Developers</Link>
           <Link href="/about">About</Link>
           <Link href="/support">Support</Link>
         </nav>
@@ -39,6 +41,8 @@ export function Footer() {
           <h3>Platform</h3>
           <Link href="/track">Track shipment</Link>
           <Link href="/services">Services</Link>
+          <Link href="/partners">Partners</Link>
+          <Link href="/developers">Developers</Link>
           <Link href="/business">Business solutions</Link>
         </div>
         <div>

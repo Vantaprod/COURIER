@@ -108,8 +108,18 @@ export interface AdminRiderRecord {
 
 export type AdminRiderStore = Map<string, AdminRiderRecord>;
 
+export interface PartnerRecord {
+  id: string;
+  name: string;
+  email: string;
+  status: 'SANDBOX' | 'PRODUCTION' | 'SUSPENDED';
+  createdAt?: Date;
+}
+
+export type PartnerStore = Map<string, PartnerRecord>;
+
 export interface MockPoolResponses {
-  keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null } | null;
+  keyLookup?: { partner: Partner; expiresAt?: Date | null; revokedAt?: Date | null; environment?: 'test' | 'live' } | null;
   shipmentRows?: Array<Record<string, unknown>>;
   shipmentTotal?: number;
   deliveryRows?: Array<Record<string, unknown>>;
@@ -125,6 +135,7 @@ export interface InstallOptions {
   quoteStore?: QuoteStore;
   adminRiderStore?: AdminRiderStore;
   proofStore?: Set<string>;
+  partnerStore?: PartnerStore;
 }
 
 export function installPoolMock(
@@ -141,6 +152,7 @@ export function installPoolMock(
   const apiKeyStore: ApiKeyStore = options?.apiKeyStore ?? new Map();
   const quoteStore: QuoteStore = options?.quoteStore ?? new Map();
   const proofStore: Set<string> = options?.proofStore ?? new Set<string>();
+  const partnerStore: PartnerStore = options?.partnerStore ?? new Map();
   const adminRiderStore: AdminRiderStore = options?.adminRiderStore ?? new Map();
   if (responses.keyLookup) {
     apiKeyStore.set(TEST_KEY_ID, {
@@ -331,6 +343,7 @@ export function installPoolMock(
           id: TEST_KEY_ID,
           partner_id: responses.keyLookup.partner.id,
           key_hash: TEST_API_KEY_HASH,
+          environment: responses.keyLookup.environment ?? 'test',
         }],
         rowCount: 1,
       };
@@ -340,7 +353,7 @@ export function installPoolMock(
       const name = params?.[1] as string;
       const prefix = params?.[2] as string;
       const hash = params?.[3] as string;
-      const environment = params?.[4] as 'test' | 'live';
+      const environment = (params?.[4] as 'test' | 'live' | undefined) ?? 'test';
       const expiresAt = (params?.[5] ?? null) as Date | null;
       const id = randomUUID();
       const createdAt = new Date();
@@ -387,7 +400,42 @@ export function installPoolMock(
     if (sql.includes('UPDATE partner_api_keys') && sql.includes('last_used_at')) {
       return { rows: [], rowCount: 1 };
     }
+    if (sql.includes('SELECT id FROM partners') && sql.includes('lower(email)')) {
+      const email = String(params?.[0] ?? '').toLowerCase();
+      const found = Array.from(partnerStore.values()).find((p) => p.email.toLowerCase() === email);
+      return found ? { rows: [{ id: found.id }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('INSERT INTO partners')) {
+      const name = params?.[0] as string;
+      const email = String(params?.[1] ?? '').toLowerCase();
+      const id = randomUUID();
+      const createdAt = new Date();
+      const rec: PartnerRecord = { id, name, email, status: 'SANDBOX', createdAt };
+      partnerStore.set(id, rec);
+      return { rows: [{ id, name, email, status: rec.status, createdAt }], rowCount: 1 };
+    }
+    if (sql.includes('FROM partners') && sql.includes('ORDER BY created_at DESC')) {
+      const rows = Array.from(partnerStore.values())
+        .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.includes('SELECT status FROM partners') && sql.includes('FOR UPDATE')) {
+      const id = params?.[0] as string;
+      const rec = partnerStore.get(id);
+      return rec ? { rows: [{ status: rec.status }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('UPDATE partners') && sql.includes("SET status = 'PRODUCTION'")) {
+      const id = params?.[0] as string;
+      const rec = partnerStore.get(id);
+      if (!rec) return { rows: [], rowCount: 0 };
+      rec.status = 'PRODUCTION';
+      return { rows: [rec], rowCount: 1 };
+    }
     if (sql.includes('FROM partners') && sql.includes('WHERE id')) {
+      const id = params?.[0] as string | undefined;
+      if (id && partnerStore.has(id)) {
+        return { rows: [partnerStore.get(id)!], rowCount: 1 };
+      }
       if (!responses.keyLookup) return { rows: [], rowCount: 0 };
       return { rows: [responses.keyLookup.partner], rowCount: 1 };
     }

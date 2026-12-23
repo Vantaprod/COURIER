@@ -29,6 +29,8 @@ import { processWebhookDeliveries } from './webhook-worker.js';
 import { registerHealthRoutes } from './health.js';
 import type { Principal, Role } from './types.js';
 import { registerAdminRiderRoutes } from './admin-riders.js';
+import { registerAdminPartnerRoutes } from './admin-partners.js';
+import { registerPartnerSignupRoutes } from './partner-signup.js';
 import { registerPublicTrackingRoutes } from './public-tracking.js';
 import { registerOpenApiRoutes } from './openapi.js';
 
@@ -253,6 +255,7 @@ export async function buildServer() {
   registerHealthRoutes(app);
   registerPublicTrackingRoutes(app);
   registerOpenApiRoutes(app);
+  registerPartnerSignupRoutes(app);
 
   app.get('/health', async () => {
     await pool.query('SELECT 1');
@@ -440,6 +443,7 @@ export async function buildServer() {
   );
 
   registerAdminRiderRoutes(app, { requireRoles });
+  registerAdminPartnerRoutes(app, { requireRoles });
 
   app.post(
     '/deliveries',
