@@ -319,6 +319,37 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
   }
 
   beforeAll(async () => {
+    const originalFetch = (globalThis as any).fetch;
+    vi.stubGlobal('fetch', async (input: any, init?: any) => {
+      const url = String(input);
+      if (url.includes('maps.googleapis.com/maps/api/geocode')) {
+        const parsed = new URL(url);
+        const address = parsed.searchParams.get('address') ?? '';
+        const isIkeja = address.toLowerCase().includes('ikeja');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 'OK',
+            results: [{
+              formatted_address: address,
+              place_id: isIkeja ? 'it-place-dest' : 'it-place-pickup',
+              geometry: { location: { lat: isIkeja ? 6.6018 : 6.4281, lng: isIkeja ? 3.3515 : 3.4219 } },
+            }],
+          }),
+        };
+      }
+      if (url.includes('routes.googleapis.com/directions')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            routes: [{ distanceMeters: 25000, duration: '1800s', polyline: { encodedPolyline: 'it-polyline' } }],
+          }),
+        };
+      }
+      return originalFetch(input, init);
+    });
     runId = randomUUID().slice(0, 8);
     const built = await buildServer();
     app = built.app;
@@ -360,6 +391,7 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       await sleep(100);
       await cleanupAll();
     } finally {
+      vi.unstubAllGlobals();
       await app.close();
     }
   });
