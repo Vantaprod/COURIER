@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../../src/db.js';
@@ -1191,5 +1191,80 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
     });
     expect(cancelRes.statusCode).toBe(409);
     expect(cancelRes.json().error).toBe('CANNOT_CANCEL');
+  });
+  it('customer quote endpoint returns price and delivery persists quote snapshot', async () => {
+    const quoteRes = await inject({
+      method: 'POST',
+      url: '/deliveries/quote',
+      headers: tokenAuth(customerToken),
+      payload: JSON.stringify({
+        pickupAddress: 'Victoria Island, Lagos',
+        destinationAddress: 'Ikeja, Lagos',
+        weightKg: 5,
+        size: 'M',
+      }),
+    });
+    expect(quoteRes.statusCode).toBe(200);
+    const quoteBody = quoteRes.json();
+    expect(quoteBody.quote.totalMinor).toBeGreaterThan(0);
+
+    const createRes = await inject({
+      method: 'POST',
+      url: '/deliveries',
+      headers: tokenAuth(customerToken),
+      payload: JSON.stringify({
+        pickupAddress: 'Victoria Island, Lagos',
+        destinationAddress: 'Ikeja, Lagos',
+        weightKg: 5,
+        size: 'M',
+        description: 'M6 customer quote test',
+      }),
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    trackedDeliveryIds.push(created.deliveryId);
+
+    const row = await pool.query<{
+      parcelWeightKg: string;
+      parcelSize: string;
+      quotedTotalMinor: string;
+      quotedCurrency: string;
+    }>(
+      `SELECT s.parcel_weight_kg AS "parcelWeightKg", s.parcel_size AS "parcelSize",
+              s.quoted_total_minor AS "quotedTotalMinor", s.quoted_currency AS "quotedCurrency"
+       FROM shipments s JOIN deliveries d ON d.shipment_id = s.id
+       WHERE d.id = $1`,
+      [created.deliveryId],
+    );
+    expect(Number(row.rows[0]!.parcelWeightKg)).toBe(5);
+    expect(row.rows[0]!.parcelSize).toBe('M');
+    expect(Number(row.rows[0]!.quotedTotalMinor)).toBe(quoteBody.quote.totalMinor);
+    expect(row.rows[0]!.quotedCurrency).toBe('NGN');
+    expect(created.quote.totalMinor).toBe(quoteBody.quote.totalMinor);
+  });
+
+  it('requires recipient confirmation fields before rider proof completion', async () => {
+    const delivery = await createAcceptedDelivery();
+    await startRiderSearch(delivery.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(delivery.deliveryId, riderOneToken);
+    for (const state of [
+      'RIDER_EN_ROUTE_TO_PICKUP',
+      'RIDER_ARRIVED_AT_PICKUP',
+      'PARCEL_PICKED_UP',
+      'IN_TRANSIT',
+      'RIDER_ARRIVED_AT_DESTINATION',
+    ]) {
+      await setDeliveryState(delivery.deliveryId, riderOneToken, state);
+    }
+
+    const missing = await inject({
+      method: 'POST',
+      url: '/rider/deliveries/' + delivery.deliveryId + '/proof/complete',
+      headers: tokenAuth(riderOneToken),
+      payload: JSON.stringify({ uploadId: randomUUID() }),
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error).toBe('INVALID_REQUEST');
   });
 });
