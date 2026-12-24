@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -141,9 +141,9 @@ export default function Home() {
             <div className="coverage">
               <div><span className="eyebrow">Coverage</span><h2 style={{ color: "var(--navy)", margin: "8px 0 16px", fontSize: "50px", letterSpacing: "-.05em" }}>Service availability</h2><p style={{ color: "var(--muted)", lineHeight: 1.7 }}>Availability can vary by location and shipment type. Confirm coverage for your pickup and destination before booking.</p></div>
               <div className="coverage-list">
-                <div className="coverage-item"><strong>Local dispatch</strong><span>Availability varies</span></div>
+                <div className="coverage-item"><strong>Lagos pilot coverage</strong><span>Victoria Island · Ikoyi · Lekki Phase 1 · Ikeja</span></div>
+                <div className="coverage-item"><strong>Local dispatch</strong><span>Pilot operations</span></div>
                 <div className="coverage-item"><strong>Intercity delivery</strong><span>Planned</span></div>
-                <div className="coverage-item"><strong>Merchant fulfilment</strong><span>By integration</span></div>
               </div>
             </div>
           </div>

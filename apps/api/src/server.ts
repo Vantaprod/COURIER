@@ -21,6 +21,8 @@ import {
 import {
   validateLocationEvent,
 } from './domain/location-validation.js';
+import { isWithinPilotCoverage } from './domain/coverage.js';
+import { calculateQuote, InvalidQuoteInputError, PRICING } from './domain/pricing.js';
 import { GoogleMapsProvider, type RouteEstimate } from './maps/provider.js';
 import { createProofUpload, finalizeProofUpload } from './proof-storage.js';
 import { apiV1Plugin } from './api-v1.js';
@@ -71,6 +73,15 @@ const deliverySchema = z.object({
   deliveryInstructions: z.string().trim().max(1000).optional(),
   externalOrderReference: z.string().trim().max(120).optional(),
   integrationSource: z.string().trim().max(40).optional(),
+  weightKg: z.number().min(0.01).max(1000).optional(),
+  size: z.enum(['S', 'M', 'L', 'XL']).optional(),
+});
+
+const customerQuoteSchema = z.object({
+  pickupAddress: z.string().trim().min(5).max(500),
+  destinationAddress: z.string().trim().min(5).max(500),
+  weightKg: z.number().min(0.01).max(1000),
+  size: z.enum(['S', 'M', 'L', 'XL']),
 });
 
 const locationSchema = z.object({
@@ -135,7 +146,11 @@ const proofUploadSchema = z.object({
   fileName: z.string().trim().min(1).max(120),
   checksum: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
 });
-const proofCompleteSchema = z.object({ uploadId: z.string().uuid() });
+const proofCompleteSchema = z.object({
+  uploadId: z.string().uuid(),
+  recipientName: z.string().trim().min(1).max(200),
+  recipientPin: z.string().trim().regex(/^\d{4}$/).optional(),
+});
 
 const config = readConfig();
 const maps = new GoogleMapsProvider(config.GOOGLE_MAPS_SERVER_KEY);
@@ -446,10 +461,10 @@ export async function buildServer() {
   registerAdminPartnerRoutes(app, { requireRoles });
 
   app.post(
-    '/deliveries',
-    { preHandler: requireRoles('CUSTOMER'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    '/deliveries/quote',
+    { preHandler: requireRoles('CUSTOMER'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const body = parseBody(deliverySchema, request.body, reply);
+      const body = parseBody(customerQuoteSchema, request.body, reply);
       if (!body || !request.principal) return;
       let pickup;
       let destination;
@@ -460,6 +475,114 @@ export async function buildServer() {
         ]);
       } catch (error) {
         return routeError(reply, error);
+      }
+      if (!isWithinPilotCoverage(pickup.latitude, pickup.longitude)) {
+        return reply.code(422).send({ error: 'OUT_OF_COVERAGE', message: 'Pickup address is outside the pilot coverage area.' });
+      }
+      if (!isWithinPilotCoverage(destination.latitude, destination.longitude)) {
+        return reply.code(422).send({ error: 'OUT_OF_COVERAGE', message: 'Destination address is outside the pilot coverage area.' });
+      }
+      let route;
+      try {
+        route = await maps.route(
+          { latitude: pickup.latitude, longitude: pickup.longitude },
+          { latitude: destination.latitude, longitude: destination.longitude },
+        );
+      } catch (error) {
+        return routeError(reply, error);
+      }
+      let breakdown;
+      try {
+        breakdown = calculateQuote({
+          distanceMeters: route.distanceMeters,
+          weightKg: body.weightKg,
+          size: body.size,
+        });
+      } catch (error) {
+        if (error instanceof InvalidQuoteInputError) {
+          return reply.code(400).send({ error: 'INVALID_QUOTE_INPUT', message: error.message });
+        }
+        return routeError(reply, error);
+      }
+      const expiresAt = new Date(Date.now() + PRICING.ttlSeconds * 1000);
+      return {
+        quote: {
+          currency: breakdown.currency,
+          weightKg: body.weightKg,
+          size: body.size,
+          distanceMeters: breakdown.distanceMeters,
+          durationSeconds: route.durationSeconds,
+          breakdown: {
+            baseFeeMinor: breakdown.baseFeeMinor,
+            distanceFeeMinor: breakdown.distanceFeeMinor,
+            weightFeeMinor: breakdown.weightFeeMinor,
+            subtotalMinor: breakdown.subtotalMinor,
+            sizeMultiplierBps: breakdown.sizeMultiplierBps,
+            totalMinor: breakdown.totalMinor,
+          },
+          totalMinor: breakdown.totalMinor,
+          expiresAt,
+        },
+        pickup: { address: pickup.formattedAddress, latitude: pickup.latitude, longitude: pickup.longitude },
+        destination: { address: destination.formattedAddress, latitude: destination.latitude, longitude: destination.longitude },
+      };
+    },
+  );
+
+  app.post(
+    '/deliveries',
+    { preHandler: requireRoles('CUSTOMER'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const body = parseBody(deliverySchema, request.body, reply);
+      if (!body || !request.principal) return;
+      let quoteBreakdown: ReturnType<typeof calculateQuote> | null = null;
+      let quoteDurationSeconds: number | null = null;
+      let quoteWeightKg: number | null = null;
+      let quoteSize: string | null = null;
+      let pickup;
+      let destination;
+      try {
+        [pickup, destination] = await Promise.all([
+          maps.geocode(body.pickupAddress),
+          maps.geocode(body.destinationAddress),
+        ]);
+      } catch (error) {
+        return routeError(reply, error);
+      }
+      if (body.weightKg !== undefined || body.size !== undefined) {
+        if (body.weightKg === undefined || body.size === undefined) {
+          return reply.code(400).send({ error: 'INVALID_REQUEST', message: 'weightKg and size must be provided together.' });
+        }
+        if (!isWithinPilotCoverage(pickup.latitude, pickup.longitude)) {
+          return reply.code(422).send({ error: 'OUT_OF_COVERAGE', message: 'Pickup address is outside the pilot coverage area.' });
+        }
+        if (!isWithinPilotCoverage(destination.latitude, destination.longitude)) {
+          return reply.code(422).send({ error: 'OUT_OF_COVERAGE', message: 'Destination address is outside the pilot coverage area.' });
+        }
+        let route;
+        try {
+          route = await maps.route(
+            { latitude: pickup.latitude, longitude: pickup.longitude },
+            { latitude: destination.latitude, longitude: destination.longitude },
+          );
+        } catch (error) {
+          return routeError(reply, error);
+        }
+        try {
+          quoteBreakdown = calculateQuote({
+            distanceMeters: route.distanceMeters,
+            weightKg: body.weightKg,
+            size: body.size,
+          });
+          quoteDurationSeconds = route.durationSeconds;
+          quoteWeightKg = body.weightKg;
+          quoteSize = body.size;
+        } catch (error) {
+          if (error instanceof InvalidQuoteInputError) {
+            return reply.code(400).send({ error: 'INVALID_QUOTE_INPUT', message: error.message });
+          }
+          return routeError(reply, error);
+        }
       }
 
       const client = await pool.connect();
@@ -497,6 +620,32 @@ export async function buildServer() {
             body.deliveryInstructions ?? null,
           ],
         );
+        if (quoteBreakdown) {
+          await client.query(
+            `UPDATE shipments SET
+               parcel_weight_kg = $2, parcel_size = $3,
+               quoted_currency = $4, quoted_base_fee_minor = $5,
+               quoted_distance_fee_minor = $6, quoted_weight_fee_minor = $7,
+               quoted_subtotal_minor = $8, quoted_size_multiplier_bps = $9,
+               quoted_total_minor = $10, quoted_distance_meters = $11,
+               quoted_duration_seconds = $12, quoted_at = now()
+             WHERE id = $1`,
+            [
+              shipment.rows[0]!.id,
+              quoteWeightKg,
+              quoteSize,
+              quoteBreakdown.currency,
+              quoteBreakdown.baseFeeMinor,
+              quoteBreakdown.distanceFeeMinor,
+              quoteBreakdown.weightFeeMinor,
+              quoteBreakdown.subtotalMinor,
+              quoteBreakdown.sizeMultiplierBps,
+              quoteBreakdown.totalMinor,
+              quoteBreakdown.distanceMeters,
+              quoteDurationSeconds,
+            ],
+          );
+        }
         await client.query(
           `INSERT INTO deliveries (id, shipment_id, state) VALUES ($1, $2, 'CREATED')`,
           [deliveryId, shipment.rows[0]!.id],
@@ -519,6 +668,22 @@ export async function buildServer() {
           pickup: { address: pickup.formattedAddress },
           destination: { address: destination.formattedAddress },
           liveTracking: 'awaiting_rider_assignment',
+          ...(quoteBreakdown
+            ? {
+                quote: {
+                  currency: quoteBreakdown.currency,
+                  totalMinor: quoteBreakdown.totalMinor,
+                  breakdown: {
+                    baseFeeMinor: quoteBreakdown.baseFeeMinor,
+                    distanceFeeMinor: quoteBreakdown.distanceFeeMinor,
+                    weightFeeMinor: quoteBreakdown.weightFeeMinor,
+                    subtotalMinor: quoteBreakdown.subtotalMinor,
+                    sizeMultiplierBps: quoteBreakdown.sizeMultiplierBps,
+                    totalMinor: quoteBreakdown.totalMinor,
+                  },
+                },
+              }
+            : {}),
         });
       } catch (error) {
         await client.query('ROLLBACK');
@@ -1573,6 +1738,7 @@ export async function buildServer() {
       const rider = request.principal;
       const { deliveryId } = request.params as { deliveryId: string };
       if (!body || !rider) return;
+      const recipientPinHash = body.recipientPin ? await hash(body.recipientPin, 10) : null;
       try {
         const assignment = await pool.query(
           `SELECT 1 FROM deliveries d JOIN delivery_assignments a ON a.delivery_id = d.id
@@ -1590,6 +1756,8 @@ export async function buildServer() {
           deliveryId,
           riderId: rider.id,
           uploadId: body.uploadId,
+          recipientName: body.recipientName,
+          recipientPinHash,
         });
         if (!proof.uploaded) {
           return reply.code(409).send({

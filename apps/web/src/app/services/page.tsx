@@ -13,7 +13,7 @@ export default function ServicesPage() {
   return (
     <PageFrame>
       <main>
-        <section className="page-hero"><div className="container page-hero-inner"><span className="eyebrow">COURIER services</span><h1>Delivery options for every move.</h1><p>Explore personal, merchant and business delivery services. Availability depends on route and operating coverage.</p></div></section>
+        <section className="page-hero"><div className="container page-hero-inner"><span className="eyebrow">COURIER services</span><h1>Delivery options for every move.</h1><p>Explore personal, merchant and business delivery services. Lagos pilot coverage: Victoria Island, Ikoyi, Lekki Phase 1 and Ikeja.</p></div></section>
         <section className="section"><div className="container service-grid">{services.map(([title, text, status], i) => (<article className="service-card" key={title}><div className="icon-box">0{i + 1}</div><h3>{title}</h3><p>{text}</p><span className="status-badge" style={{ display: "inline-block", marginTop: 20 }}>{status}</span></article>))}</div></section>
         <section className="section section-soft"><div className="container cta-band"><h2>Need a delivery solution?</h2><p>Start with your route and shipment requirements.</p><Link className="button" href="/support">Contact COURIER</Link></div></section>
       </main>

@@ -21,7 +21,7 @@ try {
   console.log(JSON.stringify({ migrationsApplied: applied, quotesTable, hasExpiresAt, publicTables: tables.rows[0].n }));
 
   let failed = false;
-  if (applied !== 9) { console.error('expected 9 applied migrations, got ' + applied); failed = true; }
+  if (applied !== 10) { console.error('expected 10 applied migrations, got ' + applied); failed = true; }
   if (!quotesTable) { console.error('quotes table missing'); failed = true; }
   if (!hasExpiresAt) { console.error('partner_api_keys.expires_at column missing'); failed = true; }
   if (failed) process.exitCode = 1;

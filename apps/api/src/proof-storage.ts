@@ -83,6 +83,8 @@ export async function finalizeProofUpload(
     deliveryId: string;
     riderId: string;
     uploadId: string;
+    recipientName: string;
+    recipientPinHash: string | null;
   },
 ) {
   const { bucket, client: storageClient } = createS3Client(config);
@@ -138,14 +140,18 @@ export async function finalizeProofUpload(
     }
     await databaseClient.query(
       `INSERT INTO proof_of_delivery (
-         delivery_id, uploaded_by, object_key, content_type, checksum
-       ) VALUES ($1, $2, $3, $4, $5)`,
+         delivery_id, uploaded_by, object_key, content_type, checksum,
+         recipient_name, recipient_pin_hash, confirmation_method
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         input.deliveryId,
         input.riderId,
         upload.objectKey,
         upload.contentType,
         upload.expectedChecksum,
+        input.recipientName,
+        input.recipientPinHash,
+        input.recipientPinHash ? 'PIN_AND_PHOTO' : 'PHOTO',
       ],
     );
     await databaseClient.query('COMMIT');
@@ -155,5 +161,5 @@ export async function finalizeProofUpload(
   } finally {
     databaseClient.release();
   }
-  return { uploaded: true, contentType: upload.contentType };
+  return { uploaded: true, contentType: upload.contentType, confirmationMethod: input.recipientPinHash ? 'PIN_AND_PHOTO' : 'PHOTO' };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { courierApi } from '../../lib/courier-api';
 
 interface AdminRider {
@@ -27,6 +27,13 @@ export default function RiderAdminPanel({ onChanged }: RiderAdminPanelProps) {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [newRider, setNewRider] = useState({
+    email: '',
+    password: '',
+    fullName: '',
+    publicName: '',
+    vehicleLabel: '',
+  });
 
   const load = useCallback(async () => {
     const result = await courierApi<{ riders: AdminRider[] }>('admin/riders');
@@ -89,6 +96,33 @@ export default function RiderAdminPanel({ onChanged }: RiderAdminPanelProps) {
     }
   }
 
+  async function createRider(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusyId('create');
+    setFeedback('');
+    setError('');
+    try {
+      await courierApi('admin/riders', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: newRider.email,
+          password: newRider.password,
+          fullName: newRider.fullName,
+          publicName: newRider.publicName,
+          vehicleLabel: newRider.vehicleLabel || undefined,
+        }),
+      });
+      setFeedback('Rider created. Share the initial password securely with the rider.');
+      setNewRider({ email: '', password: '', fullName: '', publicName: '', vehicleLabel: '' });
+      await load();
+      await onChanged?.();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : 'Rider could not be created.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const visible = riders.filter((rider) => {
     if (filter === 'active') return rider.isActive;
     if (filter === 'inactive') return !rider.isActive;
@@ -101,6 +135,14 @@ export default function RiderAdminPanel({ onChanged }: RiderAdminPanelProps) {
       <p className="tracking-note">
         Admin-only. Deactivating or deleting a rider revokes their sessions and frees availability.
       </p>
+      <form className="form-grid" onSubmit={(event) => void createRider(event)} style={{ marginTop: 16 }}>
+        <label className="field"><span>Full name</span><input required minLength={2} value={newRider.fullName} onChange={(event) => setNewRider((current) => ({ ...current, fullName: event.target.value }))} /></label>
+        <label className="field"><span>Public name</span><input required minLength={2} value={newRider.publicName} onChange={(event) => setNewRider((current) => ({ ...current, publicName: event.target.value }))} /></label>
+        <label className="field"><span>Email</span><input required type="email" value={newRider.email} onChange={(event) => setNewRider((current) => ({ ...current, email: event.target.value }))} /></label>
+        <label className="field"><span>Initial password (min 12 chars)</span><input required minLength={12} type="password" value={newRider.password} onChange={(event) => setNewRider((current) => ({ ...current, password: event.target.value }))} /></label>
+        <label className="field"><span>Vehicle label</span><input value={newRider.vehicleLabel} onChange={(event) => setNewRider((current) => ({ ...current, vehicleLabel: event.target.value }))} /></label>
+        <button className="button" disabled={busyId === "create"} type="submit">{busyId === "create" ? "Creating..." : "Create rider"}</button>
+      </form>
       {error && <p className="tracking-error" role="alert">{error}</p>}
       {feedback && <p className="form-message" role="status">{feedback}</p>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '12px 0' }}>
