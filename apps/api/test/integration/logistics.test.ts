@@ -222,6 +222,15 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       await pool.query('DELETE FROM parcel_handovers WHERE delivery_id = ANY($1::uuid[])', [ids]);
       await pool.query('DELETE FROM delivery_events WHERE delivery_id = ANY($1::uuid[])', [ids]);
       await pool.query('DELETE FROM delivery_assignments WHERE delivery_id = ANY($1::uuid[])', [ids]);
+      const shipmentIds = await pool.query<{ shipmentId: string }>(
+        'SELECT shipment_id AS "shipmentId" FROM deliveries WHERE id = ANY($1::uuid[])',
+        [ids],
+      );
+      for (const row of shipmentIds.rows) {
+        if (!trackedShipmentIds.includes(row.shipmentId)) {
+          trackedShipmentIds.push(row.shipmentId);
+        }
+      }
       await pool.query('DELETE FROM deliveries WHERE id = ANY($1::uuid[])', [ids]);
     }
     if (trackedQuoteIds.length > 0) {

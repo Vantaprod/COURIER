@@ -29,7 +29,7 @@ export function registerCustomerDeliveryRoutes(app: FastifyInstance, opts: Custo
       const result = await pool.query(
         `SELECT d.id AS "deliveryId", s.tracking_code AS "trackingCode", d.state,
                 s.pickup_address AS "pickupAddress", s.destination_address AS "destinationAddress",
-                s.quoted_currency AS "quotedCurrency", s.quoted_total_minor AS "quotedTotalMinor",
+                s.quoted_currency AS "quotedCurrency", s.quoted_total_minor::int AS "quotedTotalMinor",
                 s.created_at AS "createdAt", d.updated_at AS "updatedAt"
          FROM deliveries d
          JOIN shipments s ON s.id = d.shipment_id
@@ -61,11 +61,11 @@ export function registerCustomerDeliveryRoutes(app: FastifyInstance, opts: Custo
       const deliveryRes = await pool.query(
         `SELECT d.id AS "deliveryId", s.tracking_code AS "trackingCode", d.state,
                 s.pickup_address AS "pickupAddress", s.destination_address AS "destinationAddress",
-                s.quoted_currency AS "quotedCurrency", s.quoted_total_minor AS "quotedTotalMinor",
-                s.quoted_base_fee_minor AS "quotedBaseFeeMinor",
-                s.quoted_distance_fee_minor AS "quotedDistanceFeeMinor",
-                s.quoted_weight_fee_minor AS "quotedWeightFeeMinor",
-                s.quoted_subtotal_minor AS "quotedSubtotalMinor",
+                s.quoted_currency AS "quotedCurrency", s.quoted_total_minor::int AS "quotedTotalMinor",
+                s.quoted_base_fee_minor::int AS "quotedBaseFeeMinor",
+                s.quoted_distance_fee_minor::int AS "quotedDistanceFeeMinor",
+                s.quoted_weight_fee_minor::int AS "quotedWeightFeeMinor",
+                s.quoted_subtotal_minor::int AS "quotedSubtotalMinor",
                 s.quoted_size_multiplier_bps AS "quotedSizeMultiplierBps",
                 s.quoted_distance_meters AS "quotedDistanceMeters",
                 s.quoted_duration_seconds AS "quotedDurationSeconds",
@@ -175,11 +175,11 @@ export function registerCustomerDeliveryRoutes(app: FastifyInstance, opts: Custo
       }
       const result = await pool.query(
         `SELECT d.id AS "deliveryId", s.tracking_code AS "trackingCode", d.state,
-                s.quoted_currency AS "currency", s.quoted_total_minor AS "totalMinor",
-                s.quoted_base_fee_minor AS "baseFeeMinor",
-                s.quoted_distance_fee_minor AS "distanceFeeMinor",
-                s.quoted_weight_fee_minor AS "weightFeeMinor",
-                s.quoted_subtotal_minor AS "subtotalMinor",
+                s.quoted_currency AS "currency", s.quoted_total_minor::int AS "totalMinor",
+                s.quoted_base_fee_minor::int AS "baseFeeMinor",
+                s.quoted_distance_fee_minor::int AS "distanceFeeMinor",
+                s.quoted_weight_fee_minor::int AS "weightFeeMinor",
+                s.quoted_subtotal_minor::int AS "subtotalMinor",
                 s.quoted_size_multiplier_bps AS "sizeMultiplierBps",
                 s.created_at AS "createdAt",
                 p.recipient_name AS "recipientName",
