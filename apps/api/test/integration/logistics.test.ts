@@ -1098,4 +1098,98 @@ describe.skipIf(!integrationDb.reachable)('M4 logistics lifecycle against Postgr
       }
     }
   });
+
+  it('customer can list, view, receipt and cancel a delivery before assignment', async () => {
+    const createRes = await inject({
+      method: 'POST',
+      url: '/deliveries',
+      headers: tokenAuth(customerToken),
+      payload: JSON.stringify({
+        pickupAddress: 'Victoria Island, Lagos',
+        destinationAddress: 'Ikeja, Lagos',
+        weightKg: 5,
+        size: 'M',
+        description: 'Customer history test',
+      }),
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    trackedDeliveryIds.push(created.deliveryId);
+
+    const listRes = await inject({
+      method: 'GET',
+      url: '/deliveries',
+      headers: tokenAuth(customerToken),
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json();
+    expect(listBody.deliveries.some((d: any) => d.deliveryId === created.deliveryId)).toBe(true);
+
+    const detailRes = await inject({
+      method: 'GET',
+      url: `/deliveries/${created.deliveryId}`,
+      headers: tokenAuth(customerToken),
+    });
+    expect(detailRes.statusCode).toBe(200);
+    const detailBody = detailRes.json();
+    expect(detailBody.delivery.trackingCode).toBe(created.trackingCode);
+    expect(detailBody.events.some((e: any) => e.eventType === 'DELIVERY_CREATED')).toBe(true);
+
+    const receiptRes = await inject({
+      method: 'GET',
+      url: `/deliveries/${created.deliveryId}/receipt`,
+      headers: tokenAuth(customerToken),
+    });
+    expect(receiptRes.statusCode).toBe(200);
+    expect(receiptRes.json().receipt.totalMinor).toBe(created.quote.totalMinor);
+
+    const cancelRes = await inject({
+      method: 'POST',
+      url: `/deliveries/${created.deliveryId}/cancel`,
+      headers: tokenAuth(customerToken),
+      payload: '{}',
+    });
+    expect(cancelRes.statusCode).toBe(200);
+    expect(cancelRes.json().state).toBe('CANCELLED');
+
+    const afterCancel = await inject({
+      method: 'GET',
+      url: `/deliveries/${created.deliveryId}`,
+      headers: tokenAuth(customerToken),
+    });
+    expect(afterCancel.statusCode).toBe(200);
+    expect(afterCancel.json().delivery.state).toBe('CANCELLED');
+    expect(afterCancel.json().events.some((e: any) => e.eventType === 'CUSTOMER_CANCELLED')).toBe(true);
+  });
+
+  it('customer cannot cancel a delivery after rider assignment', async () => {
+    const createRes = await inject({
+      method: 'POST',
+      url: '/deliveries',
+      headers: tokenAuth(customerToken),
+      payload: JSON.stringify({
+        pickupAddress: 'Victoria Island, Lagos',
+        destinationAddress: 'Ikeja, Lagos',
+        weightKg: 5,
+        size: 'M',
+        description: 'Customer cancel after assign test',
+      }),
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    trackedDeliveryIds.push(created.deliveryId);
+
+    await startRiderSearch(created.deliveryId);
+    await setRiderAvailability(riderOneToken, true);
+    await acceptJob(created.deliveryId, riderOneToken);
+
+    const cancelRes = await inject({
+      method: 'POST',
+      url: `/deliveries/${created.deliveryId}/cancel`,
+      headers: tokenAuth(customerToken),
+      payload: '{}',
+    });
+    expect(cancelRes.statusCode).toBe(409);
+    expect(cancelRes.json().error).toBe('CANNOT_CANCEL');
+  });
 });

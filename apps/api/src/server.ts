@@ -32,6 +32,7 @@ import { registerHealthRoutes } from './health.js';
 import type { Principal, Role } from './types.js';
 import { registerAdminRiderRoutes } from './admin-riders.js';
 import { registerAdminPartnerRoutes } from './admin-partners.js';
+import { registerCustomerDeliveryRoutes } from './customer-deliveries.js';
 import { registerPartnerSignupRoutes } from './partner-signup.js';
 import { registerPublicTrackingRoutes } from './public-tracking.js';
 import { registerOpenApiRoutes } from './openapi.js';
@@ -459,6 +460,7 @@ export async function buildServer() {
 
   registerAdminRiderRoutes(app, { requireRoles });
   registerAdminPartnerRoutes(app, { requireRoles });
+  registerCustomerDeliveryRoutes(app, { requireRoles });
 
   app.post(
     '/deliveries/quote',
