@@ -849,3 +849,79 @@ main {
     animation: none;
   }
 }
+
+
+/* courier-brand-tracking */
+.tracking-progress {
+  margin: 20px 0 24px;
+}
+
+.tracking-progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.tracking-progress-fill {
+  height: 100%;
+  background: var(--orange);
+  border-radius: 999px;
+  transition: width 320ms ease;
+}
+
+.tracking-progress-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tracking-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
+.tracking-step-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.tracking-step.is-done .tracking-step-dot {
+  background: var(--orange);
+}
+
+.tracking-step.is-done .tracking-step-label {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.tracking-exception {
+  margin: 16px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 107, 22, 0.08);
+  color: var(--brand-navy);
+  font-size: 13px;
+}
+
+.tracking-empty {
+  margin: 16px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tracking-progress-fill {
+    transition: none;
+  }
+}
