@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "COURIER | Deliver Faster. Further.",
+  title: "COURIER Global Logistics | Deliver Faster. Further.",
   description:
     "Reliable logistics and delivery for individuals and businesses.",
 };

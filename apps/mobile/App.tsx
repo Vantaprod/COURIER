@@ -2,7 +2,9 @@ import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { type ComponentRef, useRef, useState } from 'react';
 import RiderConsole from './src/RiderConsole';
+import { palette } from './src/theme';
 import {
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -64,11 +66,11 @@ export default function App() {
       >
         <View style={styles.header}>
           <View style={styles.brand}>
-            <View style={styles.brandMark}>
-              <View style={styles.brandMarkLine} />
-              <View style={styles.brandMarkDot} />
-            </View>
-            <Text style={styles.brandText}>COURIER</Text>
+            <Image
+              accessibilityLabel="COURIER Global Logistics"
+              source={require('./assets/courier-global-logistics.png')}
+              style={styles.brandLogo}
+            />
           </View>
           <Pressable
             accessibilityRole="button"
@@ -257,11 +259,11 @@ export default function App() {
 
         <View style={styles.footer}>
           <View style={styles.brand}>
-            <View style={styles.brandMark}>
-              <View style={styles.brandMarkLine} />
-              <View style={styles.brandMarkDot} />
-            </View>
-            <Text style={styles.brandText}>COURIER</Text>
+            <Image
+              accessibilityLabel="COURIER Global Logistics"
+              source={require('./assets/courier-global-logistics.png')}
+              style={styles.brandLogo}
+            />
           </View>
           <Text style={styles.footerText}>Delivery, moving forward.</Text>
           <Text style={styles.footerText}>Business logistics · Rider network</Text>
@@ -275,7 +277,7 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     overflow: 'hidden',
-    backgroundColor: '#07152F',
+    backgroundColor: palette.navy,
   },
   backgroundGlowTop: {
     position: 'absolute',
@@ -421,15 +423,15 @@ const styles = StyleSheet.create({
     marginTop: 22,
     paddingHorizontal: 15,
     borderRadius: 12,
-    backgroundColor: '#FFAA72',
+    backgroundColor: palette.orange,
   },
   primaryButtonText: {
-    color: '#0B1C32',
+    color: palette.navy,
     fontSize: 12,
     fontWeight: '700',
   },
   darkArrow: {
-    color: '#0B1C32',
+    color: palette.navy,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -775,10 +777,10 @@ const styles = StyleSheet.create({
     gap: 12,
     marginTop: 9,
     borderRadius: 11,
-    backgroundColor: '#FFAA72',
+    backgroundColor: palette.orange,
   },
   trackButtonText: {
-    color: '#0B1C32',
+    color: palette.navy,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -890,6 +892,24 @@ const styles = StyleSheet.create({
     paddingBottom: 5,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(222, 237, 255, 0.14)',
+  },
+  brandLogo: {
+    height: 48,
+    width: 72,
+    resizeMode: 'contain',
+  },
+  footerLogoWrap: {
+    alignSelf: 'flex-start',
+    backgroundColor: palette.white,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  footerLogo: {
+    height: 32,
+    width: 48,
+    resizeMode: 'contain',
   },
   footerText: {
     marginTop: 12,

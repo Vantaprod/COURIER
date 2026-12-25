@@ -1,12 +1,14 @@
-﻿:root {
-  --navy: #071b49;
-  --blue: #0866e8;
-  --orange: #ff6900;
-  --ink: #10213f;
-  --muted: #64748b;
-  --surface: #f7f9fc;
-  --line: #e8edf5;
-  --white: #fff;
+:root {
+  /* COURIER Global Logistics official brand palette */
+  --navy: #071831;
+  --brand-navy: #102b50;
+  --blue: #102b50; /* alias: brand navy for legacy accent references */
+  --orange: #ff6b16;
+  --ink: #102b50;
+  --muted: #718096;
+  --surface: #f5f7fa;
+  --line: #e2e8f0;
+  --white: #ffffff;
 }
 
 * { box-sizing: border-box; }
@@ -31,7 +33,7 @@ button, input, textarea, select { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 
 :focus-visible {
-  outline: 3px solid rgba(8, 102, 232, .35);
+  outline: 3px solid rgba(255, 107, 22, .35);
   outline-offset: 3px;
 }
 
@@ -67,36 +69,11 @@ button, a { -webkit-tap-highlight-color: transparent; }
   letter-spacing: .08em;
 }
 
-.brand-mark {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 auto;
-  border: 2px solid var(--navy);
-  border-radius: 8px;
-}
-
-.brand-mark::before {
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  width: 12px;
-  height: 12px;
-  border: 3px solid var(--blue);
-  border-right-color: var(--orange);
-  border-radius: 50%;
-  content: "";
-}
-
-.brand-mark::after {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 8px;
-  height: 3px;
-  border-radius: 4px;
-  background: var(--orange);
-  content: "";
+.brand-logo {
+  display: block;
+  height: 48px;
+  width: auto;
+  aspect-ratio: 3 / 2;
 }
 
 .main-nav {
@@ -109,7 +86,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   font-weight: 650;
 }
 
-.main-nav a:hover { color: var(--blue); }
+.main-nav a:hover { color: var(--orange); }
 
 .nav-cta, .button {
   display: inline-flex;
@@ -334,7 +311,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .site-footer { background:#05163b; color:white; }
 .footer-grid { display:grid; grid-template-columns:1.4fr repeat(3,1fr); gap:50px; padding:62px 0 42px; }
 .site-footer .brand { color:white; }
-.site-footer .brand-mark { border-color:white; }
+.site-footer .brand-logo { height: 44px; background: #fff; padding: 4px 10px; border-radius: 8px; box-sizing: content-box; }
 .footer-grid p { color:#aab8cf; line-height:1.7; }
 .footer-grid h3 { margin:0 0 17px; font-size:14px; }
 .footer-grid a { display:block; margin:10px 0; color:#bdc8da; font-size:13px; }

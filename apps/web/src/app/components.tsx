@@ -3,9 +3,14 @@ import type { ReactNode } from "react";
 
 export function Brand() {
   return (
-    <Link className="brand" href="/" aria-label="COURIER home">
-      <span className="brand-mark" aria-hidden="true" />
-      <span>COURIER</span>
+    <Link className="brand" href="/" aria-label="COURIER Global Logistics home">
+      <img
+        className="brand-logo"
+        src="/courier-global-logistics.png"
+        alt="COURIER Global Logistics"
+        width={1536}
+        height={1024}
+      />
     </Link>
   );
 }
