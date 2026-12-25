@@ -77,7 +77,7 @@ export default function DeliveryHistoryClient({ deliveryId }: { deliveryId: stri
         latitude: history.shipment.destinationLatitude,
         longitude: history.shipment.destinationLongitude,
         label: 'D',
-        color: '#ff9a5d',
+        color: '#ff6b16',
       },
     ];
   }, [history]);

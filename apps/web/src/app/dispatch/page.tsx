@@ -129,7 +129,7 @@ export default function DispatchPage() {
         latitude: delivery.latitude,
         longitude: delivery.longitude,
         label: 'R',
-        color: '#78c3ff',
+        color: '#60a5fa',
       }];
     });
     const available = overview.riders.flatMap((rider) => {
@@ -140,7 +140,7 @@ export default function DispatchPage() {
         latitude: rider.latitude,
         longitude: rider.longitude,
         label: 'A',
-        color: '#a5e3bf',
+        color: '#4ade80',
       }];
     });
     return [...assigned, ...available];
