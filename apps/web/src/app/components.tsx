@@ -1,15 +1,17 @@
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 export function Brand() {
   return (
     <Link className="brand" href="/" aria-label="COURIER Global Logistics home">
-      <img
+      <Image
         className="brand-logo"
         src="/courier-global-logistics.png"
         alt="COURIER Global Logistics"
         width={1536}
         height={1024}
+        priority
       />
     </Link>
   );
