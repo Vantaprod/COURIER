@@ -166,7 +166,7 @@ export default function RiderAdminPanel({ onChanged }: RiderAdminPanelProps) {
           <article
             className="rider-row"
             key={rider.id}
-            style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 0', borderBottom: '1px solid rgba(7,27,73,.08)' }}
+            style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 0', borderBottom: '1px solid var(--line)' }}
           >
             <span className={'rider-presence ' + (rider.available ? 'is-available' : '')} />
             <div style={{ flex: 1, minWidth: 200 }}>
