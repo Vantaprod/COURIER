@@ -13,6 +13,12 @@ export const palette = {
   lineOnDark: 'rgba(222, 237, 255, 0.15)',
   orangeSoft: 'rgba(255, 107, 22, 0.16)',
   surfaceOnDark: 'rgba(183, 216, 251, 0.08)',
+  inputOnDark: 'rgba(7, 24, 49, 0.45)',
+  success: '#4ADE80',
+  warning: '#FBBF24',
+  error: '#F87171',
+  info: '#60A5FA',
+  whiteOnDark: '#FFFFFF',
 } as const;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;

@@ -337,7 +337,7 @@ const styles = StyleSheet.create({
     borderTopColor: '#F7FAFF',
     borderLeftColor: '#F7FAFF',
     borderBottomColor: '#F7FAFF',
-    borderRightColor: '#FF914D',
+    borderRightColor: palette.orange,
     borderRadius: 5,
   },
   brandMarkDot: {
@@ -347,7 +347,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#FF914D',
+    backgroundColor: palette.orange,
   },
   brandText: {
     color: '#F7FAFF',
@@ -372,7 +372,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   buttonArrow: {
-    color: '#FF9A5D',
+    color: palette.orange,
     fontSize: 15,
     fontWeight: '600',
   },
@@ -392,7 +392,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FF9655',
   },
   eyebrowText: {
-    color: '#C2D6F1',
+    color: palette.mutedOnDark,
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 1.6,
@@ -405,12 +405,12 @@ const styles = StyleSheet.create({
     lineHeight: 50,
   },
   titleAccent: {
-    color: '#9ACFFF',
+    color: palette.orange,
   },
   heroText: {
     maxWidth: 450,
     marginTop: 17,
-    color: '#AFC0D8',
+    color: palette.mutedOnDark,
     fontSize: 14,
     lineHeight: 23,
   },
@@ -444,7 +444,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   riderLinkText: {
-    color: '#A8C6E8',
+    color: palette.mutedOnDark,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -503,10 +503,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
-    backgroundColor: '#83BEF5',
+    backgroundColor: palette.orange,
   },
   labelIconText: {
-    color: '#0B1C38',
+    color: palette.brandNavy,
     fontSize: 16,
     fontWeight: '800',
   },
@@ -539,7 +539,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#A4D5FF',
+    backgroundColor: palette.inkOnDark,
   },
   routeEnd: {
     position: 'absolute',
@@ -548,7 +548,7 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#FF9A5D',
+    backgroundColor: palette.orange,
   },
   city: {
     position: 'absolute',
@@ -627,7 +627,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 7,
-    backgroundColor: '#123766',
+    backgroundColor: palette.brandNavy,
   },
   vanBadgeText: {
     color: '#FFFFFF',
@@ -640,7 +640,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     height: 4,
-    backgroundColor: '#1689ED',
+    backgroundColor: palette.orange,
   },
   vanCab: {
     width: 50,
@@ -663,9 +663,9 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderWidth: 4,
-    borderColor: '#101E34',
+    borderColor: palette.navy,
     borderRadius: 10,
-    backgroundColor: '#A8C1D9',
+    backgroundColor: palette.mutedOnDark,
   },
   wheelOne: {
     left: 22,
@@ -830,7 +830,7 @@ const styles = StyleSheet.create({
     height: 3,
     marginTop: 23,
     borderRadius: 2,
-    backgroundColor: '#89C9FF',
+    backgroundColor: palette.orange,
   },
   serviceTitle: {
     marginTop: 13,
@@ -864,7 +864,7 @@ const styles = StyleSheet.create({
   },
   stepNumber: {
     paddingTop: 2,
-    color: '#FF9A5D',
+    color: palette.orange,
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1,
@@ -913,7 +913,7 @@ const styles = StyleSheet.create({
   },
   footerText: {
     marginTop: 12,
-    color: '#8298B6',
+    color: palette.mutedOnDark,
     fontSize: 10,
   },
 });
