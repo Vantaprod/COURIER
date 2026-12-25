@@ -79,13 +79,13 @@ export default function CourierMap({
           streetViewControl: false,
           fullscreenControl: true,
           gestureHandling: 'cooperative',
-          backgroundColor: '#0A1B36',
+          backgroundColor: '#071831',
           styles: [
-            { elementType: 'geometry', stylers: [{ color: '#0b1c38' }] },
-            { elementType: 'labels.text.fill', stylers: [{ color: '#b7c9e2' }] },
-            { elementType: 'labels.text.stroke', stylers: [{ color: '#07152f' }] },
-            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1d365b' }] },
-            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#08142b' }] },
+            { elementType: 'geometry', stylers: [{ color: '#102b50' }] },
+            { elementType: 'labels.text.fill', stylers: [{ color: '#e2e8f0' }] },
+            { elementType: 'labels.text.stroke', stylers: [{ color: '#071831' }] },
+            { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1b3a63' }] },
+            { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0a1e3d' }] },
           ],
         });
         setMapReady(true);
@@ -123,16 +123,16 @@ export default function CourierMap({
         title: point.title,
         label: {
           text: point.label,
-          color: '#07152f',
+          color: '#071831',
           fontWeight: '700',
           fontSize: '11px',
         },
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
           scale: 12,
-          fillColor: point.color || '#9bd2ff',
+          fillColor: point.color || '#ff6b16',
           fillOpacity: 1,
-          strokeColor: '#f7fbff',
+          strokeColor: '#ffffff',
           strokeWeight: 2,
         },
       };
@@ -152,7 +152,7 @@ export default function CourierMap({
       polylineRef.current = new google.maps.Polyline({
         path: routePath,
         geodesic: true,
-        strokeColor: '#ff9a5d',
+        strokeColor: '#ff6b16',
         strokeOpacity: 0.9,
         strokeWeight: 4,
         map,
@@ -166,7 +166,7 @@ export default function CourierMap({
       polylineRef.current = new google.maps.Polyline({
         path: historicalPath,
         geodesic: true,
-        strokeColor: '#ff9a5d',
+        strokeColor: '#ff6b16',
         strokeOpacity: 0.9,
         strokeWeight: 4,
         map,

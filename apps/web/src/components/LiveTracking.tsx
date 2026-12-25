@@ -36,6 +36,15 @@ interface LiveTrackingProps {
   trackingCode: string;
 }
 
+const EXCEPTIONAL_STATES: DeliveryState[] = [
+  'CANCELLED',
+  'FAILED',
+  'RETURN_REQUESTED',
+  'RETURN_IN_TRANSIT',
+  'RETURNED',
+  'DELIVERY_DISPUTED',
+];
+
 function displayDistance(meters: number) {
   return meters >= 1000
     ? `${(meters / 1000).toFixed(1)} km`
@@ -196,7 +205,7 @@ export default function LiveTracking({ trackingCode }: LiveTrackingProps) {
         latitude: tracking.destination.latitude,
         longitude: tracking.destination.longitude,
         label: 'D',
-        color: '#ff9a5d',
+        color: '#ff6b16',
       },
     ];
     if (tracking.location) {
@@ -208,7 +217,7 @@ export default function LiveTracking({ trackingCode }: LiveTrackingProps) {
         latitude: tracking.location.latitude,
         longitude: tracking.location.longitude,
         label: 'R',
-        color: '#78c3ff',
+        color: '#60a5fa',
       });
     }
     return result;
@@ -224,7 +233,21 @@ export default function LiveTracking({ trackingCode }: LiveTrackingProps) {
       <div className="live-tracking-heading">
         <div>
           <span className="eyebrow">LIVE DELIVERY</span>
-          <h2>{stateLabels[tracking.state]}</h2>
+          <div className="live-tracking-title-row">
+            <h2>{stateLabels[tracking.state]}</h2>
+            <span
+              className={
+                'status-pill' +
+                (EXCEPTIONAL_STATES.includes(tracking.state) ? '' : ' is-active')
+              }
+            >
+              {tracking.state === 'DELIVERED'
+                ? 'Completed'
+                : EXCEPTIONAL_STATES.includes(tracking.state)
+                  ? 'Needs attention'
+                  : 'In progress'}
+            </span>
+          </div>
           <p>Tracking reference: <strong>{tracking.trackingCode}</strong></p>
         </div>
         <span className={`live-status ${tracking.trackingActive ? 'is-live' : ''}`}>
@@ -232,6 +255,12 @@ export default function LiveTracking({ trackingCode }: LiveTrackingProps) {
         </span>
       </div>
       {error && <p className="tracking-error" role="status">{error}</p>}
+      {tracking.location?.stale && (
+        <p className="tracking-stale" role="status">
+          Rider location may be out of date. Last update{' '}
+          {new Date(tracking.location.recordedAt).toLocaleTimeString()}.
+        </p>
+      )}
       <CourierMap points={points} encodedPolyline={tracking.route?.encodedPolyline} height={390} />
       <div className="tracking-facts">
         <div><span>Pickup</span><strong>{tracking.pickup.address}</strong></div>
@@ -250,15 +279,21 @@ export default function LiveTracking({ trackingCode }: LiveTrackingProps) {
           Route and ETA are unavailable because the maps provider is not configured.
         </p>
       )}
-      <ol className="delivery-timeline">
-        {tracking.events.map((event, index) => (
-          <li key={`${event.eventType}-${event.recordedAt}-${index}`}>
-            <span className="timeline-dot" />
-            <span>{event.toState ? stateLabels[event.toState] : event.eventType}</span>
-            <time dateTime={event.recordedAt}>{new Date(event.recordedAt).toLocaleString()}</time>
-          </li>
-        ))}
-      </ol>
+      {tracking.events.length === 0 ? (
+        <p className="tracking-empty" role="status">
+          No tracking events recorded yet. Updates will appear here as the delivery moves.
+        </p>
+      ) : (
+        <ol className="delivery-timeline">
+          {tracking.events.map((event, index) => (
+            <li key={`${event.eventType}-${event.recordedAt}-${index}`}>
+              <span className="timeline-dot" />
+              <span>{event.toState ? stateLabels[event.toState] : event.eventType}</span>
+              <time dateTime={event.recordedAt}>{new Date(event.recordedAt).toLocaleString()}</time>
+            </li>
+          ))}
+        </ol>
+      )}
       <p className="tracking-note">
         Live parcel location reflects the assigned carrier&apos;s device, not a GPS tracker inside the parcel.
       </p>
