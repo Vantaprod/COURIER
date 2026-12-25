@@ -19,6 +19,7 @@ export const palette = {
   error: '#F87171',
   info: '#60A5FA',
   whiteOnDark: '#FFFFFF',
+  whiteMutedOnDark: 'rgba(247, 250, 255, 0.35)',
 } as const;
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;

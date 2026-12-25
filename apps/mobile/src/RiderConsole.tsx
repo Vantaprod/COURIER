@@ -4,7 +4,10 @@ import * as Location from 'expo-location';
 import * as Network from 'expo-network';
 import { StatusBar } from 'expo-status-bar';
 import {
+  AccessibilityInfo,
+  Animated,
   AppState,
+  Image,
   Linking,
   Pressable,
   ScrollView,
@@ -148,6 +151,8 @@ const stateTitles: Record<DeliveryState, string> = {
 };
 
 export default function RiderConsole({ onClose }: RiderConsoleProps) {
+  const [entranceOpacity] = useState(() => new Animated.Value(0));
+  const [entranceTranslate] = useState(() => new Animated.Value(8));
   const [user, setUser] = useState<RiderUser | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -589,6 +594,43 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
   );
   const hasMapPoints = Boolean(activeDelivery);
 
+  const signedIn = Boolean(user && profile);
+  useEffect(() => {
+    if (!signedIn) return;
+    entranceOpacity.setValue(0);
+    entranceTranslate.setValue(8);
+    let mounted = true;
+    const start = () => {
+      if (!mounted) return;
+      Animated.parallel([
+        Animated.timing(entranceOpacity, { toValue: 1, duration: 240, useNativeDriver: true }),
+        Animated.timing(entranceTranslate, { toValue: 0, duration: 240, useNativeDriver: true }),
+      ]).start();
+    };
+    if (AccessibilityInfo.isReduceMotionEnabled) {
+      Promise.resolve(AccessibilityInfo.isReduceMotionEnabled())
+        .then((reduce) => {
+          if (!mounted) return;
+          if (reduce) {
+            entranceOpacity.setValue(1);
+            entranceTranslate.setValue(0);
+            return;
+          }
+          start();
+        })
+        .catch(() => {
+          if (!mounted) return;
+          entranceOpacity.setValue(1);
+          entranceTranslate.setValue(0);
+        });
+    } else {
+      start();
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [signedIn, entranceOpacity, entranceTranslate]);
+
   if (!user || !profile) {
     return (
       <View style={styles.screen}>
@@ -646,11 +688,21 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
+      <Animated.View style={[styles.flex, { opacity: entranceOpacity, transform: [{ translateY: entranceTranslate }] }]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>COURIER RIDERS</Text>
-            <Text style={styles.headerName}>Hi, {profile.publicName}</Text>
+          <View style={styles.headerIdentity}>
+            <View style={styles.headerLogoWrap}>
+              <Image
+                accessibilityLabel="COURIER Global Logistics"
+                source={require('../assets/courier-global-logistics.png')}
+                style={styles.headerLogo}
+              />
+            </View>
+            <View>
+              <Text style={styles.eyebrow}>COURIER RIDERS</Text>
+              <Text style={styles.headerName}>Hi, {profile.publicName}</Text>
+            </View>
           </View>
           <Pressable onPress={() => void signOut()} style={styles.headerButton}>
             <Text style={styles.headerButtonText}>Sign out</Text>
@@ -683,7 +735,15 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
         {activeDelivery ? (
           <View style={styles.card}>
             <Text style={styles.eyebrow}>ACTIVE DELIVERY · {activeDelivery.trackingCode}</Text>
-            <Text style={styles.sectionTitle}>{stateTitles[activeDelivery.state]}</Text>
+            <View style={styles.stateRow}>
+              <Text style={styles.sectionTitle}>{stateTitles[activeDelivery.state]}</Text>
+              <View style={styles.statePill}>
+                <View style={[styles.statePillDot, activeDelivery.trackingEnabled && styles.statePillDotOn]} />
+                <Text style={styles.statePillText}>
+                  {activeDelivery.trackingEnabled ? 'Tracking live' : 'Tracking off'}
+                </Text>
+              </View>
+            </View>
             {activeDelivery.description && (
               <Text style={styles.bodyText}>Parcel: {activeDelivery.description}</Text>
             )}
@@ -694,6 +754,14 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
                 {activeDelivery.pickupContactName}
                 {activeDelivery.pickupContactPhone ? ` · ${activeDelivery.pickupContactPhone}` : ''}
               </Text>
+            )}
+            {activeDelivery.pickupContactPhone && (
+              <Pressable
+                onPress={() => void Linking.openURL(`tel:${activeDelivery.pickupContactPhone}`)}
+                style={styles.inlineLink}
+              >
+                <Text style={styles.inlineLinkText}>Call pickup contact</Text>
+              </Pressable>
             )}
             <Text style={styles.addressLabel}>DESTINATION</Text>
             <Text style={styles.address}>{activeDelivery.destinationAddress}</Text>
@@ -930,6 +998,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
           <Text style={styles.backButtonText}>Back to COURIER</Text>
         </Pressable>
       </ScrollView>
+      </Animated.View>
     </View>
   );
 }
@@ -962,7 +1031,55 @@ function ActionButton({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#07152F' },
+  screen: { flex: 1, backgroundColor: palette.navy },
+  headerIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  headerLogoWrap: {
+    backgroundColor: palette.white,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  headerLogo: {
+    height: 26,
+    width: 40,
+    resizeMode: 'contain',
+  },
+  stateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  statePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: palette.surfaceOnDark,
+    marginTop: 9,
+    marginBottom: 8,
+  },
+  statePillDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: palette.whiteMutedOnDark,
+  },
+  statePillDotOn: {
+    backgroundColor: palette.success,
+  },
+  statePillText: {
+    color: palette.inkOnDark,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
   content: {
     width: '100%',
     maxWidth: 620,
@@ -1007,6 +1124,11 @@ const styles = StyleSheet.create({
     borderColor: palette.lineOnDark,
     borderRadius: 19,
     backgroundColor: palette.surfaceOnDark,
+    shadowColor: '#000000',
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
   eyebrow: { color: palette.mutedOnDark, fontSize: 9, fontWeight: '700', letterSpacing: 1.5 },
   title: {
@@ -1045,6 +1167,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 11,
     backgroundColor: palette.orange,
+    shadowColor: palette.orange,
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
   actionText: { color: palette.navy, fontSize: 12, fontWeight: '700' },
   secondaryButton: {
@@ -1124,6 +1251,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     borderRadius: 9,
     backgroundColor: palette.orange,
+    shadowColor: palette.orange,
+    shadowOpacity: 0.26,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   acceptText: { color: palette.navy, fontSize: 11, fontWeight: '700' },
   handoverBox: {
