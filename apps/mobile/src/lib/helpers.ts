@@ -52,3 +52,18 @@ export function readableDuration(seconds: number) {
     ? `${Math.floor(minutes / 60)} hr ${minutes % 60} min`
     : `${minutes} min`;
 }
+
+export function formatQuotedTotal(currency: string, minor: number): string {
+  const code = (currency || '').toUpperCase();
+  const symbols: Record<string, string> = {
+    NGN: '\u20a6',
+    USD: '$',
+    EUR: '\u20ac',
+    GBP: '\u00a3',
+  };
+  const symbol = symbols[code] ?? (code ? code + ' ' : '');
+  const safe = Number.isFinite(minor) ? minor : 0;
+  const [whole, fraction] = (safe / 100).toFixed(2).split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return symbol + grouped + '.' + fraction;
+}

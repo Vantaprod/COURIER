@@ -889,6 +889,10 @@ export async function buildServer() {
       const result = await pool.query(
         `SELECT d.id AS "deliveryId", s.tracking_code AS "trackingCode", d.state,
                 s.parcel_description AS description,
+                s.parcel_weight_kg::float8 AS "weightKg",
+                s.parcel_size AS "size",
+                s.quoted_currency AS "quotedCurrency",
+                s.quoted_total_minor::int AS "quotedTotalMinor",
                 s.pickup_address AS "pickupAddress", s.destination_address AS "destinationAddress",
                 s.delivery_instructions AS "deliveryInstructions",
                 s.pickup_contact_name AS "pickupContactName",

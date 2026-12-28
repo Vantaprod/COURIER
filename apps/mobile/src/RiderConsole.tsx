@@ -34,7 +34,7 @@ import {
   type LocationScope,
   type LocationSession,
 } from './location-task';
-import { bytesToBase64, decodePolyline, readableDistance, readableDuration } from './lib/helpers';
+import { bytesToBase64, decodePolyline, formatQuotedTotal, readableDistance, readableDuration } from './lib/helpers';
 import { palette } from './theme';
 
 type DeliveryState =
@@ -74,6 +74,10 @@ interface ActiveDelivery {
   trackingCode: string;
   state: DeliveryState;
   description: string | null;
+  weightKg: number | null;
+  size: string | null;
+  quotedCurrency: string | null;
+  quotedTotalMinor: number | null;
   pickupAddress: string;
   destinationAddress: string;
   pickupLatitude: number;
@@ -684,6 +688,15 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
     ['RIDER_ASSIGNED', 'RIDER_EN_ROUTE_TO_PICKUP', 'RIDER_ARRIVED_AT_PICKUP',
       'PARCEL_PICKED_UP', 'IN_TRANSIT', 'RIDER_ARRIVED_AT_DESTINATION']
       .includes(activeDelivery.state);
+  const parcelFacts = activeDelivery
+    ? [
+        typeof activeDelivery.weightKg === 'number' ? activeDelivery.weightKg + ' kg' : null,
+        activeDelivery.size ? 'Size ' + activeDelivery.size : null,
+        typeof activeDelivery.quotedTotalMinor === 'number' && activeDelivery.quotedCurrency
+          ? 'Quoted ' + formatQuotedTotal(activeDelivery.quotedCurrency, activeDelivery.quotedTotalMinor)
+          : null,
+      ].filter((part): part is string => part !== null)
+    : [];
 
   return (
     <View style={styles.screen}>
@@ -747,6 +760,9 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
             {activeDelivery.description && (
               <Text style={styles.bodyText}>Parcel: {activeDelivery.description}</Text>
             )}
+            {parcelFacts.length > 0 && (
+              <Text style={styles.bodyText}>{parcelFacts.join(' · ')}</Text>
+            )}
             <Text style={styles.addressLabel}>PICKUP</Text>
             <Text style={styles.address}>{activeDelivery.pickupAddress}</Text>
             {activeDelivery.pickupContactName && (
@@ -805,7 +821,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
                       longitude: activeDelivery.pickupLongitude,
                     }}
                     title="Pickup"
-                    pinColor="#78C3FF"
+                    pinColor="#60A5FA"
                   />
                   <Marker
                     coordinate={{
@@ -813,7 +829,7 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
                       longitude: activeDelivery.destinationLongitude,
                     }}
                     title="Destination"
-                    pinColor="#FF9A5D"
+                    pinColor="#FF6B16"
                   />
                   {activeDelivery.latitude !== null && activeDelivery.longitude !== null && (
                     <Marker
@@ -822,13 +838,13 @@ export default function RiderConsole({ onClose }: RiderConsoleProps) {
                         longitude: activeDelivery.longitude,
                       }}
                       title="Your current device location"
-                      pinColor="#A5E3BF"
+                      pinColor="#4ADE80"
                     />
                   )}
                   {routeCoordinates.length > 1 && (
                     <Polyline
                       coordinates={routeCoordinates}
-                      strokeColor="#FF9A5D"
+                      strokeColor="#FF6B16"
                       strokeWidth={4}
                     />
                   )}
