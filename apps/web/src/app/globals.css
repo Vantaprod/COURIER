@@ -750,60 +750,7 @@ button[type="submit"]:hover {
   background: rgba(255, 255, 255, 0.8) !important;
 }
 
-/* ========================================================= */
-/* --- ULTIMATE 3D GLASSMORPHISM PILL BUTTONS --- */
-/* ========================================================= */
 
-.button,
-.nav-cta,
-button[type="submit"] {
-  border-radius: 999px !important; /* Perfect Pill Shape */
-  background: linear-gradient(135deg, rgba(255, 140, 50, 0.85), rgba(255, 105, 0, 0.65)) !important;
-  backdrop-filter: blur(12px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(150%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.5) !important;
-  color: #ffffff !important;
-  padding: 14px 36px !important; /* Generous padding for pill shape */
-  font-weight: 800 !important;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.2) !important;
-  white-space: nowrap !important; /* Prevents text wrapping */
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  
-  /* The 3D Glass Depth */
-  box-shadow: 
-    inset 0 2px 5px rgba(255, 255, 255, 0.8),  /* Bright top rim highlight */
-    inset 0 -4px 10px rgba(200, 50, 0, 0.3),   /* Dark bottom rim shadow */
-    0 10px 24px rgba(255, 105, 0, 0.25) !important; /* Outer soft glow */
-    
-  transition: all 0.3s ease !important;
-}
-
-/* Hover state makes it glow brighter */
-.button:hover,
-.nav-cta:hover,
-button[type="submit"]:hover {
-  background: linear-gradient(135deg, rgba(255, 140, 50, 1), rgba(255, 105, 0, 0.85)) !important;
-  transform: translateY(-2px) scale(1.02) !important;
-  box-shadow: 
-    inset 0 2px 5px rgba(255, 255, 255, 1),
-    inset 0 -4px 10px rgba(200, 50, 0, 0.4),
-    0 15px 30px rgba(255, 105, 0, 0.4) !important;
-}
-
-/* Make sure the outline button also gets the pill shape */
-.button-outline {
-  background: rgba(255, 255, 255, 0.4) !important;
-  border: 1px solid rgba(255, 255, 255, 0.7) !important;
-  color: var(--navy) !important;
-  box-shadow: 
-    inset 0 2px 5px rgba(255, 255, 255, 0.9),
-    0 8px 20px rgba(0, 0, 0, 0.05) !important;
-}
-.button-outline:hover {
-  background: rgba(255, 255, 255, 0.8) !important;
-}
 
 
 /* courier-brand-motion */
