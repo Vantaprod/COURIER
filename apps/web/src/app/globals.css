@@ -580,11 +580,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
   box-shadow: 0 4px 15px rgba(255, 105, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
-.audience-card .button:hover {
-  background: #e85f0c;
-  transform: translateY(-2px);
-}
-
 /* ========================================================= */
 /* --- TRUE GLASSMORPHISM THEME (BUTTONS & CARDS) --- */
 /* ========================================================= */
