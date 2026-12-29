@@ -293,8 +293,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .audience-grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
 .audience-card { min-height: 330px; padding:38px; border-radius:12px; color:white; background:var(--navy); }
 .audience-card.rider { background:linear-gradient(135deg,#102b50,#071831); }
-.audience-card h2 { max-width:430px; margin:16px 0 14px; font-size:38px; letter-spacing:-.04em; }
-.audience-card p { max-width:460px; color:#d5deed; line-height:1.7; }
+.audience-card h2 { max-width:430px; margin:16px 0 14px; font-size:38px; letter-spacing:-.04em; color:var(--navy); }
+.audience-card p { max-width:460px; color:var(--muted); line-height:1.7; }
 .audience-card .button { margin-top:16px; background:white; color:var(--navy); box-shadow:none; }
 
 .coverage { display:grid; grid-template-columns:1.1fr .9fr; align-items:center; gap:60px; }
@@ -428,14 +428,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
   color: var(--navy);
 }
 
-.audience-card h2 {
-  color: var(--navy);
-}
-
-.audience-card p {
-  color: var(--muted);
-}
-
 .button,
 .nav-cta {
   padding: 12px 24px;
@@ -462,14 +454,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .audience-card.rider {
   background: linear-gradient(145deg, rgba(255, 241, 230, 0.7), rgba(255, 228, 210, 0.3));
   border: 1px solid rgba(255, 200, 160, 0.5);
-}
-
-.audience-card h2 {
-  color: var(--navy);
-}
-
-.audience-card p {
-  color: var(--muted);
 }
 
 /* Fix the buttons inside the cards so text doesn't hit edges */
@@ -555,14 +539,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 /* Right card specific warm tint */
 .audience-card.rider {
   background: linear-gradient(135deg, rgba(255,245,235,0.5), rgba(255,230,215,0.2));
-}
-
-.audience-card h2 {
-  color: var(--navy);
-}
-
-.audience-card p {
-  color: var(--muted);
 }
 
 /* 4. Fix the buttons (proper padding, no edge clipping) */
