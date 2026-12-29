@@ -47,9 +47,11 @@ button, a { -webkit-tap-highlight-color: transparent; }
   z-index: 50;
   top: 0;
   height: 78px;
-  border-bottom: 1px solid rgba(232, 237, 245, .9);
-  background: rgba(255, 255, 255, .96);
-  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.65);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 4px 30px rgba(7, 27, 73, 0.05);
 }
 
 .header-inner {
@@ -643,15 +645,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .audience-card.rider {
   background: linear-gradient(145deg, rgba(255, 245, 235, 0.6), rgba(255, 230, 215, 0.2));
   border: 1px solid rgba(255, 200, 160, 0.5);
-}
-
-/* 5. Glass Navigation Bar */
-.site-header {
-  background: rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 4px 30px rgba(7, 27, 73, 0.05);
 }
 
 /* ========================================================= */
